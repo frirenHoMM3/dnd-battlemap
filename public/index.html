@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>D&D Battlemap VTT</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+  <!-- Главный холст карты -->
+  <div id="viewport">
+    <div id="world">
+      <img id="map-image" src="" alt="Battle Map" draggable="false">
+      <canvas id="grid-canvas"></canvas>
+      <div id="tokens-layer"></div>
+      <canvas id="effects-canvas"></canvas>
+    </div>
+  </div>
+
+  <!-- Верхняя шапка -->
+  <header id="top-bar">
+    <div class="logo">
+      <span class="logo-icon">⚔️</span>
+      <span class="logo-text">D&D BATTLEMAP</span>
+      <span class="room-badge" id="room-name">Комната: Основная</span>
+    </div>
+
+    <!-- Тулбар инструментов -->
+    <div class="tool-group">
+      <button class="tool-btn active" data-tool="select" title="Указатель / Перемещение (V)">
+        <span class="icon">👆</span>
+        <span class="label">Выбор</span>
+      </button>
+      <button class="tool-btn" data-tool="ruler" title="Линейка расстояния (R)">
+        <span class="icon">📏</span>
+        <span class="label">Линейка</span>
+      </button>
+      <button class="tool-btn" data-tool="ping" title="Лазерная указка / Пинг (P)">
+        <span class="icon">📍</span>
+        <span class="label">Пинг</span>
+      </button>
+    </div>
+
+    <div class="action-group">
+      <button class="action-btn" id="btn-add-token" title="Создать токен">
+        <span class="icon">➕</span>
+        <span>Токен</span>
+      </button>
+      <button class="action-btn" id="btn-map-settings" title="Сменить карту / Настройки сетки">
+        <span class="icon">🗺️</span>
+        <span>Карта и Сетка</span>
+      </button>
+      <button class="action-btn" id="btn-reset-view" title="Сбросить масштаб и вид">
+        <span class="icon">🎯</span>
+        <span>Вид</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Индикатор масштаба и координат снизу слева -->
+  <div id="hud-info">
+    <span id="zoom-level">100%</span>
+    <span class="hud-divider">|</span>
+    <span id="grid-status">Сетка: 50px (Примагничивание вкл)</span>
+  </div>
+
+  <!-- Правая боковая панель (Дайсы и Чат) -->
+  <aside id="sidebar">
+    <div class="sidebar-tabs">
+      <button class="tab-btn active" data-tab="dice">🎲 Кубики</button>
+      <button class="tab-btn" data-tab="chat">💬 Чат & Лог</button>
+    </div>
+
+    <!-- Вкладка Кубиков -->
+    <div class="tab-content active" id="tab-dice">
+      <div class="dice-grid">
+        <button class="dice-btn" data-dice="4"><span>d4</span></button>
+        <button class="dice-btn" data-dice="6"><span>d6</span></button>
+        <button class="dice-btn" data-dice="8"><span>d8</span></button>
+        <button class="dice-btn" data-dice="10"><span>d10</span></button>
+        <button class="dice-btn" data-dice="12"><span>d12</span></button>
+        <button class="dice-btn highlight" data-dice="20"><span>d20</span></button>
+        <button class="dice-btn" data-dice="100"><span>d100</span></button>
+      </div>
+
+      <div class="dice-controls">
+        <div class="control-row">
+          <label>Кол-во:</label>
+          <input type="number" id="dice-count" value="1" min="1" max="20">
+        </div>
+        <div class="control-row">
+          <label>Модификатор:</label>
+          <input type="number" id="dice-mod" value="0" min="-50" max="50">
+        </div>
+        <div class="control-row">
+          <label>Имя игрока:</label>
+          <input type="text" id="player-name" value="Мастер" maxlength="20">
+        </div>
+      </div>
+
+      <div class="recent-rolls-title">История бросков</div>
+      <div id="rolls-list" class="rolls-container"></div>
+    </div>
+
+    <!-- Вкладка Чата -->
+    <div class="tab-content" id="tab-chat">
+      <div id="chat-messages" class="chat-container"></div>
+      <form id="chat-form">
+        <input type="text" id="chat-input" placeholder="Напишите сообщение..." autocomplete="off">
+        <button type="submit">➤</button>
+      </form>
+    </div>
+  </aside>
+
+  <!-- Модальное окно: Добавление токена -->
+  <div class="modal-overlay" id="modal-token">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Добавить токен</h3>
+        <button class="modal-close" data-close="modal-token">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="quick-presets">
+          <span class="preset-label">Быстрые шаблоны:</span>
+          <div class="preset-buttons">
+            <button type="button" class="preset-btn" data-name="Воин" data-color="#3b82f6" data-hp="35">🛡️ Воин</button>
+            <button type="button" class="preset-btn" data-name="Маг" data-color="#8b5cf6" data-hp="22">🔮 Маг</button>
+            <button type="button" class="preset-btn" data-name="Плут" data-color="#10b981" data-hp="26">🗡️ Плут</button>
+            <button type="button" class="preset-btn" data-name="Гоблин" data-color="#ef4444" data-hp="12">👺 Гоблин</button>
+            <button type="button" class="preset-btn" data-name="Орк" data-color="#b91c1c" data-hp="30">👹 Орк</button>
+            <button type="button" class="preset-btn" data-name="Дракон" data-color="#dc2626" data-hp="180" data-size="3">🐉 Дракон</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Имя персонажа / существа:</label>
+          <input type="text" id="token-name-input" value="Герой" required>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label>Здоровье (HP):</label>
+            <input type="number" id="token-hp-input" value="30" min="1">
+          </div>
+          <div class="form-group">
+            <label>Размер клетки:</label>
+            <select id="token-size-input">
+              <option value="1">Средний (1x1)</option>
+              <option value="2">Большой (2x2)</option>
+              <option value="3">Огромный (3x3)</option>
+              <option value="4">Громадный (4x4)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label>Цвет рамки:</label>
+            <input type="color" id="token-color-input" value="#3b82f6">
+          </div>
+          <div class="form-group">
+            <label>Заметки / КД (AC):</label>
+            <input type="text" id="token-notes-input" placeholder="AC 16">
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>URL аватарки (или оставьте пустым):</label>
+          <input type="text" id="token-avatar-input" placeholder="https://...">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-secondary" data-close="modal-token">Отмена</button>
+        <button class="btn-primary" id="btn-confirm-add-token">Создать</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальное окно: Настройки карты и сетки -->
+  <div class="modal-overlay" id="modal-map">
+    <div class="modal modal-wide">
+      <div class="modal-header">
+        <h3>Карта и Сетка</h3>
+        <button class="modal-close" data-close="modal-map">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="preset-maps">
+          <div class="preset-label">Готовые фэнтезийные карты:</div>
+          <div class="map-cards">
+            <div class="map-card active" data-url="https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?auto=format&fit=crop&w=2000&q=80" data-title="Подземелье">
+              <span>🏰 Подземелье</span>
+            </div>
+            <div class="map-card" data-url="https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=2000&q=80" data-title="Древний Лес">
+              <span>🌲 Зачарованный лес</span>
+            </div>
+            <div class="map-card" data-url="https://images.unsplash.com/photo-1518709766631-a6a7f45921c3?auto=format&fit=crop&w=2000&q=80" data-title="Таверна">
+              <span>🍺 Старая таверна</span>
+            </div>
+            <div class="map-card" data-url="https://images.unsplash.com/photo-1509198397868-475647b2a1e5?auto=format&fit=crop&w=2000&q=80" data-title="Пещера">
+              <span>⛰️ Каменная пещера</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Или загрузить свою карту (файл):</label>
+          <input type="file" id="map-file-input" accept="image/*">
+        </div>
+
+        <div class="form-group">
+          <label>Или указать прямой URL картинки:</label>
+          <input type="text" id="map-url-input" placeholder="https://...">
+        </div>
+
+        <hr class="modal-divider">
+
+        <h4>Параметры сетки D&D</h4>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Размер клетки (px):</label>
+            <input type="range" id="grid-size-slider" min="25" max="120" value="50">
+            <span id="grid-size-val">50 px</span>
+          </div>
+          <div class="form-group">
+            <label>Цвет линий:</label>
+            <select id="grid-color-select">
+              <option value="rgba(255, 255, 255, 0.25)">Белый (полупрозрачный)</option>
+              <option value="rgba(0, 0, 0, 0.35)">Черный (полупрозрачный)</option>
+              <option value="rgba(245, 158, 11, 0.4)">Золотой</option>
+              <option value="rgba(59, 130, 246, 0.4)">Синий</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row checkboxes">
+          <label class="checkbox-label">
+            <input type="checkbox" id="grid-enabled-check" checked>
+            Показывать сетку
+          </label>
+          <label class="checkbox-label">
+            <input type="checkbox" id="snap-to-grid-check" checked>
+            Примагничивать токены к клеткам
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-secondary" data-close="modal-map">Отмена</button>
+        <button class="btn-primary" id="btn-save-map">Применить</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Контекстное меню для клика по токену -->
+  <div id="token-context-menu" class="context-menu">
+    <div class="context-title" id="ctx-token-name">Токен</div>
+    <div class="ctx-hp-row">
+      <button class="btn-hp-sub" id="ctx-hp-sub">-5</button>
+      <button class="btn-hp-sub" id="ctx-hp-sub1">-1</button>
+      <span id="ctx-token-hp">20 / 20 HP</span>
+      <button class="btn-hp-add" id="ctx-hp-add1">+1</button>
+      <button class="btn-hp-add" id="ctx-hp-add">+5</button>
+    </div>
+    <div class="context-item" id="ctx-edit-token">✏️ Редактировать свойства</div>
+    <div class="context-item danger" id="ctx-delete-token">🗑️ Удалить токен</div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

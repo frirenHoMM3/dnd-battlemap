@@ -1,0 +1,11 @@
+services:
+  dnd-battlemap:
+    build: .
+    container_name: dnd-battlemap
+    restart: unless-stopped
+    ports:
+      - "3005:3000"
+    environment:
+      - PORT=3000
+    volumes:
+      - ./public/uploads:/app/public/uploads
