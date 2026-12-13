@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 1200" width="1800" height="1200">
+  <defs>
+    <!-- Паттерн деревянных досок пола -->
+    <pattern id="woodPlanks" width="150" height="50" patternUnits="userSpaceOnUse">
+      <rect width="150" height="50" fill="#6f4e37" />
+      <rect x="0" y="0" width="148" height="23" fill="#825a3f" />
+      <rect x="0" y="25" width="148" height="23" fill="#755037" />
+      <line x1="0" y1="24" x2="150" y2="24" stroke="#4a3322" stroke-width="2" />
+      <line x1="0" y1="49" x2="150" y2="49" stroke="#4a3322" stroke-width="2" />
+      <line x1="75" y1="0" x2="75" y2="24" stroke="#4a3322" stroke-width="2" />
+      <line x1="120" y1="25" x2="120" y2="49" stroke="#4a3322" stroke-width="2" />
+    </pattern>
+
+    <!-- Сетка D&D 50px -->
+    <pattern id="grid50" width="50" height="50" patternUnits="userSpaceOnUse">
+      <rect width="50" height="50" fill="none" stroke="rgba(0, 0, 0, 0.15)" stroke-width="1" />
+    </pattern>
+
+    <!-- Теплый каминный свет -->
+    <radialGradient id="fireGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ff7b00" stop-opacity="0.95" />
+      <stop offset="30%" stop-color="#ffb703" stop-opacity="0.6" />
+      <stop offset="70%" stop-color="#d45b00" stop-opacity="0.2" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Факелы / Светильники на стенах -->
+    <radialGradient id="lampGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffe6a7" stop-opacity="0.8" />
+      <stop offset="40%" stop-color="#e09f3e" stop-opacity="0.3" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+    </radialGradient>
+
+    <filter id="furnitureShadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="3" dy="4" stdDeviation="4" flood-color="#000000" flood-opacity="0.6" />
+    </filter>
+  </defs>
+
+  <!-- Внешний темный двор вокруг таверны -->
+  <rect width="1800" height="1200" fill="#1b1c1e" />
+
+  <!-- Здание таверны (основной зал + кухня + кладовая) -->
+  <rect x="150" y="100" width="1500" height="1000" fill="url(#woodPlanks)" stroke="#3a271d" stroke-width="12" />
+
+  <!-- Перегородка между общим залом и кухней/кладовой -->
+  <line x1="1200" y1="100" x2="1200" y2="700" stroke="#3a271d" stroke-width="10" />
+  <line x1="1200" y1="400" x2="1650" y2="400" stroke="#3a271d" stroke-width="10" />
+
+  <!-- Двери (входная и внутренние) -->
+  <rect x="850" y="1090" width="100" height="18" fill="#bc6c25" stroke="#283618" stroke-width="2" /> <!-- Главный вход -->
+  <text x="900" y="1104" fill="#fefae0" font-family="Arial" font-size="12" font-weight="bold" text-anchor="middle">ВХОД</text>
+
+  <!-- Барная стойка (Г-образная) -->
+  <g filter="url(#furnitureShadow)">
+    <path d="M 950 200 L 1150 200 L 1150 550 L 1050 550 L 1050 280 L 950 280 Z" fill="#58311d" stroke="#2b1810" stroke-width="3" />
+    <!-- Табуреты у барной стойки -->
+    <circle cx="920" cy="240" r="16" fill="#8c5835" stroke="#331e13" stroke-width="2" />
+    <circle cx="1010" cy="320" r="16" fill="#8c5835" stroke="#331e13" stroke-width="2" />
+    <circle cx="1010" cy="400" r="16" fill="#8c5835" stroke="#331e13" stroke-width="2" />
+    <circle cx="1010" cy="480" r="16" fill="#8c5835" stroke="#331e13" stroke-width="2" />
+    <!-- Бочки с элем за стойкой -->
+    <circle cx="1100" cy="150" r="22" fill="#805b38" stroke="#3e2a18" stroke-width="3" />
+    <circle cx="1150" cy="150" r="22" fill="#805b38" stroke="#3e2a18" stroke-width="3" />
+  </g>
+
+  <!-- Обеденные столы со стульями (укрытия 1/2) -->
+  <g filter="url(#furnitureShadow)">
+    <!-- Стол 1 (большой банкетный) -->
+    <rect x="300" y="300" width="200" height="100" rx="6" fill="#805b38" stroke="#432818" stroke-width="3" />
+    <circle cx="270" cy="350" r="16" fill="#a07148" />
+    <circle cx="530" cy="350" r="16" fill="#a07148" />
+    <circle cx="350" cy="270" r="16" fill="#a07148" />
+    <circle cx="450" cy="270" r="16" fill="#a07148" />
+    <circle cx="350" cy="430" r="16" fill="#a07148" />
+    <circle cx="450" cy="430" r="16" fill="#a07148" />
+
+    <!-- Стол 2 -->
+    <rect x="300" y="600" width="150" height="90" rx="6" fill="#805b38" stroke="#432818" stroke-width="3" />
+    <circle cx="340" cy="570" r="15" fill="#a07148" />
+    <circle cx="410" cy="570" r="15" fill="#a07148" />
+    <circle cx="340" cy="720" r="15" fill="#a07148" />
+    <circle cx="410" cy="720" r="15" fill="#a07148" />
+
+    <!-- Стол 3 -->
+    <rect x="650" y="600" width="150" height="90" rx="6" fill="#805b38" stroke="#432818" stroke-width="3" />
+    <circle cx="690" cy="570" r="15" fill="#a07148" />
+    <circle cx="760" cy="570" r="15" fill="#a07148" />
+    <circle cx="690" cy="720" r="15" fill="#a07148" />
+    <circle cx="760" cy="720" r="15" fill="#a07148" />
+
+    <!-- Круглый стол в углу -->
+    <circle cx="400" cy="900" r="60" fill="#805b38" stroke="#432818" stroke-width="3" />
+    <circle cx="330" cy="900" r="16" fill="#a07148" />
+    <circle cx="470" cy="900" r="16" fill="#a07148" />
+    <circle cx="400" cy="830" r="16" fill="#a07148" />
+    <circle cx="400" cy="970" r="16" fill="#a07148" />
+  </g>
+
+  <!-- Огромный каменный камин на западной стене -->
+  <rect x="146" y="440" width="40" height="120" fill="#495057" stroke="#212529" stroke-width="4" />
+  <rect x="170" y="460" width="20" height="80" fill="#e85d04" />
+  <!-- Каминный свет -->
+  <circle cx="180" cy="500" r="300" fill="url(#fireGlow)" />
+
+  <!-- Лампы и люстры -->
+  <g>
+    <circle cx="400" cy="350" r="160" fill="url(#lampGlow)" />
+    <circle cx="725" cy="645" r="160" fill="url(#lampGlow)" />
+    <circle cx="1050" cy="240" r="150" fill="url(#lampGlow)" />
+    <circle cx="1400" cy="250" r="140" fill="url(#lampGlow)" />
+    <circle cx="1400" cy="650" r="140" fill="url(#lampGlow)" />
+  </g>
+
+  <!-- Кухня и склад: мешки, бочки, разделочный стол -->
+  <rect x="1300" y="200" width="120" height="60" fill="#6c584c" stroke="#35261d" stroke-width="2" />
+  <circle cx="1550" cy="200" r="25" fill="#936639" stroke="#4a3520" stroke-width="2" />
+  <circle cx="1600" cy="200" r="25" fill="#936639" stroke="#4a3520" stroke-width="2" />
+  <circle cx="1575" cy="240" r="22" fill="#936639" stroke="#4a3520" stroke-width="2" />
+
+</svg>

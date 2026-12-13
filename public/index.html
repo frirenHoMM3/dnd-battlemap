@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>D&D Battlemap VTT</title>
+  <title>D&D Battlemap VTT | Интерактивный боевой стол</title>
   <link rel="stylesheet" href="style.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -13,82 +13,493 @@
   <!-- Главный холст карты -->
   <div id="viewport">
     <div id="world">
+      <canvas id="bg-canvas"></canvas>
       <img id="map-image" src="" alt="Battle Map" draggable="false">
       <canvas id="grid-canvas"></canvas>
+      <canvas id="walls-canvas"></canvas>
+      <div id="objects-layer"></div>
       <div id="tokens-layer"></div>
       <canvas id="effects-canvas"></canvas>
     </div>
+
+    <!-- Плавающий баннер результата проверки атаки и укрытия (Raycast) -->
+    <div id="cover-banner" class="hidden">
+      <div class="cover-banner-header">
+        <span class="cover-icon" id="banner-cover-icon">⚔️</span>
+        <span class="cover-title" id="banner-cover-title">Атака оружием</span>
+        <button id="banner-close-btn" title="Закрыть">✕</button>
+      </div>
+      <div class="cover-banner-body">
+        <div class="banner-stat">
+          <span class="label">Оружие:</span>
+          <strong id="banner-weapon-name" class="highlight-stat">Длинный меч (1d8)</strong>
+        </div>
+        <div class="banner-stat">
+          <span class="label">Дистанция:</span>
+          <strong id="banner-distance">5 ft (1 кл.)</strong>
+        </div>
+        <div class="banner-stat" id="banner-range-mode-row">
+          <span class="label">Режим атаки:</span>
+          <strong id="banner-range-mode">Обычная атака</strong>
+        </div>
+        <div class="banner-stat">
+          <span class="label">Укрытие / Бонус цели:</span>
+          <strong id="banner-ac-bonus">+0 к КД (Без укрытия)</strong>
+        </div>
+        <div class="banner-stat">
+          <span class="label">Сложность попадания:</span>
+          <strong id="banner-total-ac" class="highlight-stat">КД 15</strong>
+        </div>
+        <div class="banner-stat obstacle-row" id="banner-obstacle-row">
+          <span class="label">Преграда:</span>
+          <span id="banner-obstacle-name">Нет</span>
+        </div>
+      </div>
+      <div class="cover-banner-footer">
+        <button id="banner-roll-attack-btn" class="btn-primary-sm">🎲 Бросить атаку и урон в чат</button>
+      </div>
+    </div>
+
+    <!-- Всплывающий тост отмены атаки при выходе за дистанцию -->
+    <div id="attack-cancel-toast" class="attack-cancel-toast hidden"></div>
   </div>
 
-  <!-- Верхняя шапка -->
+  <!-- Боевая панель инструментов (слева, как в Roll20) -->
+  <div class="tool-group" id="battlemap-tool-dock">
+    <button class="tool-btn active" data-tool="select" title="Указатель / Перемещение (Горячая клавиша: V)">
+      <span class="icon">👆</span>
+      <span class="label">Выбор</span>
+      <span class="hotkey">V</span>
+    </button>
+    <button class="tool-btn" data-tool="ruler" title="Линейка расстояния (Горячая клавиша: R)">
+      <span class="icon">📏</span>
+      <span class="label">Линейка</span>
+      <span class="hotkey">R</span>
+    </button>
+    <div class="weapon-tool-wrap">
+      <button class="tool-btn highlight-tool" data-tool="weapon" id="btn-weapon-tool" title="Режим атаки оружием D&D 5e: ближний / дальний бой (Горячая клавиша: C)">
+        <span class="icon" id="weapon-tool-icon">⚔️</span>
+        <span class="label" id="weapon-tool-label">Оружие</span>
+        <span class="hotkey">C</span>
+      </button>
+      <select id="weapon-select" class="weapon-select-dropdown" title="Выберите активное оружие для атаки">
+        <optgroup label="⚔️ Ближний бой (квадрат досягаемости)">
+          <option value="longsword" selected>⚔️ Длинный меч (5 ft, 1d8)</option>
+          <option value="shortsword">🗡️ Короткий меч (5 ft, 1d6)</option>
+          <option value="dagger_melee">🗡️ Кинжал (5 ft, 1d4)</option>
+          <option value="battleaxe">🪓 Боевой топор (5 ft, 1d8)</option>
+          <option value="greatsword">⚔️ Двуручный меч (5 ft, 2d6)</option>
+          <option value="halberd">🔱 Алебарда (досяг. 10 ft, 1d10)</option>
+          <option value="spear">🔱 Копье (5 ft, 1d6)</option>
+          <option value="unarmed">👊 Безоружный удар (5 ft, 1)</option>
+        </optgroup>
+        <optgroup label="🏹 Дальний бой (dnd.su: нормы / помеха)">
+          <option value="longbow">🏹 Длинный лук (150/600 ft, 1d8)</option>
+          <option value="shortbow">🏹 Короткий лук (80/320 ft, 1d6)</option>
+          <option value="heavy_crossbow">🎯 Тяжелый арбалет (100/400 ft, 1d10)</option>
+          <option value="light_crossbow">🎯 Легкий арбалет (80/320 ft, 1d8)</option>
+          <option value="hand_crossbow">🎯 Ручной арбалет (30/120 ft, 1d6)</option>
+          <option value="dagger_thrown">🗡️ Кинжал (метание 20/60 ft, 1d4)</option>
+          <option value="handaxe_thrown">🪓 Топорик (метание 20/60 ft, 1d6)</option>
+          <option value="eldritch_blast">🔮 Мистический заряд (120 ft, 1d10)</option>
+          <option value="fire_bolt">🔥 Огненный снаряд (120 ft, 1d10)</option>
+        </optgroup>
+      </select>
+    </div>
+    <button class="tool-btn dm-only-tool" data-tool="wall" title="Построение стен линиями (Горячая клавиша: W)">
+      <span class="icon">🧱</span>
+      <span class="label">Стены</span>
+      <span class="hotkey">W</span>
+    </button>
+    <button class="tool-btn dm-only-tool" data-tool="object" title="Размещение мебели и укрытий (Горячая клавиша: O)">
+      <span class="icon">🛡️</span>
+      <span class="label">Мебель</span>
+      <span class="hotkey">O</span>
+    </button>
+    <button class="tool-btn dm-only-tool" data-tool="inpaint" id="btn-tool-inpaint" title="Достроить область карты нейросетью / генератором (Горячая клавиша: I)">
+      <span class="icon">🖌️</span>
+      <span class="label">Достроить область</span>
+      <span class="hotkey">I</span>
+    </button>
+    <button class="tool-btn" data-tool="ping" title="Лазерная указка / Пинг (Горячая клавиша: P)">
+      <span class="icon">📍</span>
+      <span class="label">Пинг</span>
+      <span class="hotkey">P</span>
+    </button>
+  </div>
+
+  <!-- Холст Глобальной Карты Мира (World Map Layer System) -->
+  <div id="world-map-viewport" class="world-map-viewport hidden">
+    <!-- Верхняя панель инструментов карты мира -->
+    <div id="world-map-toolbar" class="wm-toolbar">
+      <div class="wm-tool-group">
+        <button type="button" class="wm-btn active" id="btn-wm-tool-travel" data-wm-tool="travel" title="Перемещение отряда (Кликните на карту для перехода)">
+          <span class="icon">🧭</span>
+          <span>Путешествие</span>
+        </button>
+        <button type="button" class="wm-btn" id="btn-wm-tool-lasso" data-wm-tool="lasso" title="Разметить страны и религии свободным лассо">
+          <span class="icon">📐</span>
+          <span>Разметить регионы</span>
+        </button>
+        <button type="button" class="wm-btn" id="btn-wm-tool-poi" data-wm-tool="poi" title="Добавить город, пещеру, руины или деревню">
+          <span class="icon">📍</span>
+          <span>Создать POI</span>
+        </button>
+        <button type="button" class="wm-btn dm-only" id="btn-wm-generate" title="Сгенерировать процедурный мир (Горы, океаны, реки, биомы)">
+          <span class="icon">🎲</span>
+          <span>Сгенерировать мир</span>
+        </button>
+      </div>
+
+      <!-- Переключатель 3 слоев: [🌍 Геология] [👑 Политика] [✨ Религия] -->
+      <div class="wm-layer-switcher" id="wm-layer-switcher">
+        <div class="wm-layer-pill active" id="wm-layer-btn-geology" data-layer="geology" title="Геологический базовый слой (рельеф, горы, биомы)">
+          <span class="layer-dot"></span>
+          <span class="layer-icon">🌍</span>
+          <span class="layer-name">Геология</span>
+          <input type="range" class="wm-layer-opacity-slider" id="wm-slider-geology" min="0" max="100" value="100" title="Прозрачность слоя геологии">
+        </div>
+        <div class="wm-layer-pill active" id="wm-layer-btn-political" data-layer="political" title="Политический слой (границы государств, провинции, владения)">
+          <span class="layer-dot"></span>
+          <span class="layer-icon">👑</span>
+          <span class="layer-name">Политика</span>
+          <input type="range" class="wm-layer-opacity-slider" id="wm-slider-political" min="0" max="100" value="75" title="Прозрачность слоя политики">
+        </div>
+        <div class="wm-layer-pill active" id="wm-layer-btn-religion" data-layer="religion" title="Религиозный слой (пантеоны, культы, священные места)">
+          <span class="layer-dot"></span>
+          <span class="layer-icon">✨</span>
+          <span class="layer-name">Религия</span>
+          <input type="range" class="wm-layer-opacity-slider" id="wm-slider-religion" min="0" max="100" value="70" title="Прозрачность слоя религий">
+        </div>
+      </div>
+
+      <div class="wm-quick-actions">
+        <button type="button" class="wm-btn-icon" id="btn-wm-center-party" title="Центрировать камеру на отряде (👥)">
+          <span>👥</span>
+        </button>
+        <button type="button" class="wm-btn-icon" id="btn-wm-reset-zoom" title="Сбросить масштаб">
+          <span>🎯</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Интерактивный мастер рисования лассо регионов (Lasso Wizard Banner) -->
+    <div id="wm-lasso-wizard" class="wm-lasso-wizard hidden">
+      <div class="wm-wizard-header">
+        <div class="wm-wizard-step-tag" id="wm-wizard-step-tag">Шаг 1 из 2: Государства</div>
+        <div class="wm-wizard-title" id="wm-wizard-title">👑 Обведите контур страны на карте</div>
+      </div>
+      <div class="wm-wizard-body">
+        <div class="wm-wizard-inputs">
+          <div class="wm-wizard-field">
+            <label id="wm-wizard-name-label">Название региона:</label>
+            <input type="text" id="wm-wizard-name-input" placeholder="например: Королевство Элдория" value="Королевство Элдория">
+          </div>
+          <div class="wm-wizard-field">
+            <label>Цвет:</label>
+            <div class="wm-color-picker-row">
+              <input type="color" id="wm-wizard-color-picker" value="#d97706">
+              <div class="wm-palette-chips" id="wm-palette-chips"></div>
+            </div>
+          </div>
+          <div class="wm-wizard-field hidden" id="wm-wizard-symbol-field">
+            <label>Священный символ:</label>
+            <div class="wm-symbol-chips" id="wm-symbol-chips">
+              <button type="button" class="wm-symbol-chip active" data-symbol="☀️">☀️</button>
+              <button type="button" class="wm-symbol-chip" data-symbol="🌙">🌙</button>
+              <button type="button" class="wm-symbol-chip" data-symbol="⚖️">⚖️</button>
+              <button type="button" class="wm-symbol-chip" data-symbol="🌿">🌿</button>
+              <button type="button" class="wm-symbol-chip" data-symbol="🔥">🔥</button>
+              <button type="button" class="wm-symbol-chip" data-symbol="👁️">👁️</button>
+              <button type="button" class="wm-symbol-chip" data-symbol="✝️">✝️</button>
+              <button type="button" class="wm-symbol-chip" data-symbol="⚡">⚡</button>
+            </div>
+          </div>
+        </div>
+        <div class="wm-wizard-hint">
+          <span class="hint-icon">💡</span>
+          <span id="wm-wizard-hint-text">Зажмите ЛКМ и нарисуйте контур. Линия замкнется автоматически.</span>
+        </div>
+        <div class="wm-wizard-list" id="wm-wizard-regions-list"></div>
+      </div>
+      <div class="wm-wizard-footer">
+        <button type="button" class="wm-btn-subtle" id="btn-wm-lasso-cancel">✕ Отмена</button>
+        <button type="button" class="wm-btn-primary" id="btn-wm-lasso-next">Далее ➡️ (К религиям)</button>
+        <button type="button" class="wm-btn-success hidden" id="btn-wm-lasso-finish">Готово ✅ (Сохранить)</button>
+      </div>
+    </div>
+
+    <!-- Контейнер многослойного холста карты мира -->
+    <div id="world-map-container" class="wm-container">
+      <div id="world-map-canvas-wrap" class="wm-canvas-wrap">
+        <canvas id="wm-geology-canvas" class="wm-layer-canvas"></canvas>
+        <canvas id="wm-political-canvas" class="wm-layer-canvas"></canvas>
+        <canvas id="wm-religion-canvas" class="wm-layer-canvas"></canvas>
+        <canvas id="wm-poi-canvas" class="wm-layer-canvas"></canvas>
+        <canvas id="wm-party-canvas" class="wm-layer-canvas"></canvas>
+        <canvas id="wm-interaction-canvas" class="wm-layer-canvas"></canvas>
+      </div>
+    </div>
+
+    <!-- HUD Статуса карты мира снизу -->
+    <div id="wm-hud-info" class="wm-hud-info">
+      <span id="wm-coords-display">Координаты: 1200, 800</span>
+      <span class="wm-hud-sep">|</span>
+      <span id="wm-zoom-display">Масштаб: 70%</span>
+      <span class="wm-hud-sep">|</span>
+      <span id="wm-party-status" class="wm-hud-tag">👥 Отряд: Привал</span>
+      <span class="wm-hud-sep">|</span>
+      <span id="wm-region-hover" class="wm-region-hover">Земли: Континент Элдория</span>
+    </div>
+
+    <!-- Всплывающий тултип POI при наведении -->
+    <div id="wm-poi-tooltip" class="wm-poi-tooltip hidden"></div>
+
+    <!-- Модальное окно создания точки интереса (POI) -->
+    <div id="wm-poi-modal" class="wm-modal hidden">
+      <div class="wm-modal-backdrop"></div>
+      <div class="wm-modal-content">
+        <div class="wm-modal-header">
+          <div class="wm-modal-title">
+            <span id="wm-poi-modal-icon">📍</span>
+            <span>Новая точка интереса (POI)</span>
+          </div>
+          <button type="button" class="wm-modal-close" id="btn-wm-poi-close">✕</button>
+        </div>
+        <div class="wm-modal-body">
+          <div class="wm-form-group">
+            <label>Название локации:</label>
+            <input type="text" id="wm-poi-input-name" placeholder="например: Забытая пещера" value="Забытая пещера" required>
+          </div>
+          <div class="wm-form-row">
+            <div class="wm-form-group flex-1">
+              <label>Тип локации:</label>
+              <select id="wm-poi-input-type" class="wm-select">
+                <option value="cave" selected>🕳️ Пещера / Подземелье</option>
+                <option value="city">🏰 Город / Замок</option>
+                <option value="village">🏘️ Деревня / Поселение</option>
+                <option value="ruins">⛩️ Древние руины</option>
+                <option value="tavern">🍺 Таверна / Привал</option>
+                <option value="shrine">🌲 Святилище / Роща</option>
+                <option value="fortress">🏯 Форт / Застава</option>
+              </select>
+            </div>
+            <div class="wm-form-group flex-1">
+              <label>Сид боевой карты:</label>
+              <div class="wm-seed-row">
+                <input type="text" id="wm-poi-input-seed" value="cave_seed_4291">
+                <button type="button" id="btn-wm-regen-seed" class="wm-btn-icon" title="Сгенерировать случайный сид">🎲</button>
+              </div>
+            </div>
+          </div>
+          <div class="wm-form-group">
+            <label>Описание и тайны локации:</label>
+            <textarea id="wm-poi-input-desc" rows="3" placeholder="Слухи, обитающие монстры, ценный лут или NPC..."></textarea>
+          </div>
+        </div>
+        <div class="wm-modal-footer">
+          <button type="button" class="btn-secondary" id="btn-wm-poi-cancel">Отмена</button>
+          <button type="button" class="btn-primary" id="btn-wm-poi-save">📍 Разместить на карте</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Модальное окно случайной встречи в пути (Random Encounter Modal) -->
+    <div id="wm-encounter-modal" class="wm-modal hidden">
+      <div class="wm-modal-backdrop"></div>
+      <div class="wm-modal-content encounter-card">
+        <div class="encounter-badge" id="wm-encounter-badge">⚔️ ВНЕЗАПНАЯ ВСТРЕЧА В ПУТИ!</div>
+        <h3 class="encounter-title" id="wm-encounter-title">Вы наткнулись на засаду гоблинов!</h3>
+        <p class="encounter-desc" id="wm-encounter-desc">
+          Из густого подлеска раздаются гортанные боевые кличи. Банда вооруженных гоблинов окружает тропу, готовясь к атаке!
+        </p>
+        <div class="encounter-actions">
+          <button type="button" class="btn-primary pulse-gold" id="btn-wm-encounter-fight">
+            ⚔️ Вступить в бой! (На боевую карту)
+          </button>
+          <button type="button" class="btn-secondary" id="btn-wm-encounter-flee">
+            🎲 Попытаться скрыться (Скрытность d20)
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Баннер перехода в локацию (Automatic Battlemap Transition) -->
+    <div id="wm-transition-banner" class="wm-transition-banner hidden">
+      <div class="wm-trans-content">
+        <div class="wm-trans-badge">ПЕРЕХОД В ЛОКАЦИЮ</div>
+        <div class="wm-trans-icon" id="wm-trans-icon">🕳️</div>
+        <h2 class="wm-trans-title" id="wm-trans-title">Вход в локацию: Забытая пещера...</h2>
+        <p class="wm-trans-sub" id="wm-trans-sub">Отряд ступает во тьму подземелья</p>
+        <div class="wm-trans-spinner"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Верхняя шапка управления -->
   <header id="top-bar">
     <div class="logo">
       <span class="logo-icon">⚔️</span>
-      <span class="logo-text">D&D BATTLEMAP</span>
-      <span class="room-badge" id="room-name">Комната: Основная</span>
+      <div class="logo-text-group">
+        <span class="logo-text">BATTLEMAP VTT</span>
+        <button class="room-pill-btn" id="btn-share-room" title="Нажмите, чтобы скопировать ссылку на комнату">
+          <span>🏰</span>
+          <span id="room-code-display">комната</span>
+          <span class="copy-hint">📋</span>
+        </button>
+        <span class="role-badge role-badge-dm" id="user-role-badge">👑 Мастер</span>
+      </div>
     </div>
 
-    <!-- Тулбар инструментов -->
-    <div class="tool-group">
-      <button class="tool-btn active" data-tool="select" title="Указатель / Перемещение (V)">
-        <span class="icon">👆</span>
-        <span class="label">Выбор</span>
+    <!-- Переключатель режима: Тактический бой / Карта мира -->
+    <div class="view-mode-toggle-group" id="view-mode-toggle-group">
+      <button type="button" class="view-mode-btn active" id="btn-mode-battlemap" data-mode="battlemap" title="Тактический бой (сетка, стены, инициатива, фигурки)">
+        <span class="mode-icon">⚔️</span>
+        <span class="mode-text">Тактический бой</span>
       </button>
-      <button class="tool-btn" data-tool="ruler" title="Линейка расстояния (R)">
-        <span class="icon">📏</span>
-        <span class="label">Линейка</span>
-      </button>
-      <button class="tool-btn" data-tool="ping" title="Лазерная указка / Пинг (P)">
-        <span class="icon">📍</span>
-        <span class="label">Пинг</span>
+      <button type="button" class="view-mode-btn" id="btn-mode-worldmap" data-mode="worldmap" title="Глобальная карта мира (геология, страны, религии, POI, путешествия)">
+        <span class="mode-icon">🗺️</span>
+        <span class="mode-text">Карта мира</span>
       </button>
     </div>
 
+    <!-- Быстрые действия -->
     <div class="action-group">
-      <button class="action-btn" id="btn-add-token" title="Создать токен">
+      <button class="action-btn highlight-btn" id="btn-open-char-sheet" title="Открыть лист персонажа (сохранить или редактировать)">
+        <span class="icon">📜</span>
+        <span>Персонаж</span>
+      </button>
+      <button class="action-btn dm-only" id="btn-add-token" title="Создать токен существа / монстра">
         <span class="icon">➕</span>
         <span>Токен</span>
       </button>
-      <button class="action-btn" id="btn-map-settings" title="Сменить карту / Настройки сетки">
-        <span class="icon">🗺️</span>
-        <span>Карта и Сетка</span>
+      <button class="action-btn dm-only" id="btn-add-obstacle" title="Добавить преграду / мебель">
+        <span class="icon">🪵</span>
+        <span>Преграда</span>
       </button>
-      <button class="action-btn" id="btn-reset-view" title="Сбросить масштаб и вид">
+      <button class="action-btn dm-only" id="btn-map-settings" title="Сменить карту / Настройки сетки">
+        <span class="icon">🗺️</span>
+        <span>Карта & Сетка</span>
+      </button>
+      <button class="action-btn" id="btn-theme-toggle" title="Переключить светлую / тёмную тему">
+        <span class="icon" id="theme-icon">🌙</span>
+        <span id="theme-label">Тема</span>
+      </button>
+      <button class="action-btn" id="btn-reset-view" title="Сбросить масштаб и центрировать">
         <span class="icon">🎯</span>
         <span>Вид</span>
       </button>
     </div>
   </header>
 
-  <!-- Индикатор масштаба и координат снизу слева -->
+  <!-- Панель Инициативы и Боя D&D 5e (Combat & Initiative Tracker) -->
+  <div id="combat-tracker-bar" class="combat-bar">
+    <div class="combat-status-section">
+      <!-- Режим 1: Свободное перемещение вне боя (Мастер может свободно расставлять любых существ) -->
+      <div id="combat-idle-view" class="combat-view-group">
+        <span class="combat-badge idle">🕊️ Свободный режим</span>
+        <button id="btn-start-combat" class="combat-btn primary dm-only" title="Запустить автоматический бросок инициативы по правилам D&D 5e">
+          ⚔️ Начать бой (Инициатива)
+        </button>
+      </div>
+
+      <!-- Режим 2: Активный раундовый бой -->
+      <div id="combat-active-view" class="combat-view-group hidden">
+        <div class="round-badge">
+          <span class="label">Раунд</span>
+          <strong id="combat-round-num">1</strong>
+        </div>
+
+        <div class="active-creature-info">
+          <span class="turn-label">Ход:</span>
+          <strong id="combat-active-name" class="active-name">...</strong>
+        </div>
+
+        <div class="speed-badge" id="combat-speed-badge" title="Оставшаяся скорость перемещения персонажа в этот ход">
+          <span class="speed-icon">👣</span>
+          <span id="combat-remaining-speed">30</span> / <span id="combat-max-speed">30</span> ft
+        </div>
+
+        <button id="btn-next-turn" class="combat-btn next-turn-btn" title="Завершить текущий ход и передать инициативу следующему">
+          Завершить ход ⏩
+        </button>
+
+        <button id="btn-end-combat" class="combat-btn danger dm-only" title="Завершить бой и вернуться к свободной расстановке фишек">
+          🛑 Завершить бой
+        </button>
+      </div>
+    </div>
+
+    <!-- Список существ в порядке инициативы (D&D 5e Turn Order Queue) -->
+    <div class="initiative-track-wrapper">
+      <div id="initiative-order-list" class="initiative-order-list">
+        <!-- Наполняется динамически -->
+      </div>
+    </div>
+
+    <!-- Всплывающий баннер паузы боя при заходе нового игрока -->
+    <div id="combat-pause-banner" class="combat-pause-banner hidden">
+      <div class="pause-info">
+        <span class="pause-icon">⏸️</span>
+        <div class="pause-text">
+          <strong>Бой приостановлен!</strong>
+          <span>Новый игрок: <b id="pause-player-name">Игрок</b>.</span>
+        </div>
+      </div>
+      <div class="pause-actions">
+        <span class="dm-notice dm-only-inline">Мастер, расставьте фигурку на карте:</span>
+        <button id="btn-confirm-placement-init" class="combat-btn primary pulse-gold dm-only" title="Подтвердить позицию токена и бросить d20 инициативы">
+          🎲 Разместить и бросить инициативу
+        </button>
+        <span class="player-notice player-only-inline">⏳ Ожидайте расстановки Мастером...</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Плавающее уведомление VTT (ошибки перемещения, лимиты скорости и т.д.) -->
+  <div id="vtt-toast" class="vtt-toast hidden"></div>
+
+  <!-- Индикатор масштаба и статуса (HUD снизу слева) -->
   <div id="hud-info">
     <span id="zoom-level">100%</span>
     <span class="hud-divider">|</span>
-    <span id="grid-status">Сетка: 50px (Примагничивание вкл)</span>
+    <span id="grid-status">Сетка: 50px</span>
+    <span class="hud-divider">|</span>
+    <span id="collision-status" class="hud-tag active" title="Стены физически блокируют передвижение токенов">🧱 Коллизии: ВКЛ</span>
+    <span class="hud-divider">|</span>
+    <span id="tool-hint" class="hud-hint">Подсказка: [V] выбор, [W] стена, [C] луч укрытия</span>
   </div>
 
-  <!-- Правая боковая панель (Дайсы и Чат) -->
+  <!-- Правая боковая панель -->
   <aside id="sidebar">
     <div class="sidebar-tabs">
-      <button class="tab-btn active" data-tab="dice">🎲 Кубики</button>
-      <button class="tab-btn" data-tab="chat">💬 Чат & Лог</button>
+      <button class="tab-btn active" data-tab="dice" title="Броски кубиков">🎲 Дайсы</button>
+      <button class="tab-btn" data-tab="chat" title="Игровой чат и боевой лог">💬 Чат</button>
+      <button class="tab-btn" data-tab="obstacles" title="Управление стенами и мебелью">🏰 Преграды</button>
+      <button class="tab-btn" data-tab="tokens" title="Список существ на столе">👥 Токены</button>
     </div>
 
-    <!-- Вкладка Кубиков -->
+    <!-- Вкладка: Кубики -->
     <div class="tab-content active" id="tab-dice">
+      <div class="dice-roll-mode">
+        <button class="roll-mode-btn active" data-mode="normal">Обычный</button>
+        <button class="roll-mode-btn" data-mode="adv" title="Бросок двух d20, берется наибольший">Преимущество</button>
+        <button class="roll-mode-btn" data-mode="dis" title="Бросок двух d20, берется наименьший">Помеха</button>
+      </div>
+
       <div class="dice-grid">
-        <button class="dice-btn" data-dice="4"><span>d4</span></button>
-        <button class="dice-btn" data-dice="6"><span>d6</span></button>
-        <button class="dice-btn" data-dice="8"><span>d8</span></button>
-        <button class="dice-btn" data-dice="10"><span>d10</span></button>
-        <button class="dice-btn" data-dice="12"><span>d12</span></button>
-        <button class="dice-btn highlight" data-dice="20"><span>d20</span></button>
-        <button class="dice-btn" data-dice="100"><span>d100</span></button>
+        <button class="dice-btn" data-dice="4"><span class="d-icon">🔺</span><span>d4</span></button>
+        <button class="dice-btn" data-dice="6"><span class="d-icon">🎲</span><span>d6</span></button>
+        <button class="dice-btn" data-dice="8"><span class="d-icon">💠</span><span>d8</span></button>
+        <button class="dice-btn" data-dice="10"><span class="d-icon">💎</span><span>d10</span></button>
+        <button class="dice-btn" data-dice="12"><span class="d-icon">🔷</span><span>d12</span></button>
+        <button class="dice-btn highlight-d20" data-dice="20"><span class="d-icon">⭐</span><span>d20</span></button>
+        <button class="dice-btn" data-dice="100"><span class="d-icon">💯</span><span>d100</span></button>
       </div>
 
       <div class="dice-controls">
         <div class="control-row">
-          <label>Кол-во:</label>
+          <label>Количество:</label>
           <input type="number" id="dice-count" value="1" min="1" max="20">
         </div>
         <div class="control-row">
@@ -96,22 +507,113 @@
           <input type="number" id="dice-mod" value="0" min="-50" max="50">
         </div>
         <div class="control-row">
-          <label>Имя игрока:</label>
-          <input type="text" id="player-name" value="Мастер" maxlength="20">
+          <label>Имя персонажа:</label>
+          <input type="text" id="player-name" value="Мастер" maxlength="24">
         </div>
       </div>
 
-      <div class="recent-rolls-title">История бросков</div>
+      <div class="recent-rolls-title">
+        <span>История бросков</span>
+        <button id="btn-clear-rolls" class="btn-link">Очистить</button>
+      </div>
       <div id="rolls-list" class="rolls-container"></div>
     </div>
 
-    <!-- Вкладка Чата -->
+    <!-- Вкладка: Чат & Боевой лог -->
     <div class="tab-content" id="tab-chat">
       <div id="chat-messages" class="chat-container"></div>
       <form id="chat-form">
-        <input type="text" id="chat-input" placeholder="Напишите сообщение..." autocomplete="off">
-        <button type="submit">➤</button>
+        <input type="text" id="chat-input" placeholder="Сообщение или бросок /roll 1d20+5..." autocomplete="off">
+        <button type="submit" title="Отправить">➤</button>
       </form>
+    </div>
+
+    <!-- Вкладка: Преграды и Стены -->
+    <div class="tab-content" id="tab-obstacles">
+      <div class="panel-section">
+        <div class="section-title">🧱 Постройка стен (Total Cover)</div>
+        <p class="section-desc">Стены блокируют обзор (полное укрытие) и физически не дают токенам проходить насквозь.</p>
+        <div class="button-row">
+          <button id="btn-draw-wall-mode" class="btn-primary-sm">✏️ Строить стену (W)</button>
+          <button id="btn-clear-walls" class="btn-secondary-sm danger-text">Очистить все</button>
+        </div>
+        <div class="wall-tip">Стройте кликом от точки к точке. Для <strong>удаления одной стены</strong>: наведите на неё курсор в режиме стен и кликните, либо нажмите по ней правой кнопкой мыши.</div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-title">
+          <span>Стены на карте</span>
+          <span id="walls-count-badge" class="badge-count">0</span>
+        </div>
+        <div id="walls-summary-list" class="walls-summary-list"></div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-title">🛡️ Быстрое размещение укрытий</div>
+        <div class="preset-obstacle-grid">
+          <button class="preset-obj-card" data-preset="barricade">
+            <span class="icon">🛡️</span>
+            <div class="info">
+              <strong>Баррикада</strong>
+              <span class="badge half">1/2 (+2 КД)</span>
+            </div>
+          </button>
+          <button class="preset-obj-card" data-preset="table">
+            <span class="icon">🪵</span>
+            <div class="info">
+              <strong>Дубовый стол</strong>
+              <span class="badge half">1/2 (+2 КД)</span>
+            </div>
+          </button>
+          <button class="preset-obj-card" data-preset="pillar">
+            <span class="icon">🏛️</span>
+            <div class="info">
+              <strong>Каменная колонна</strong>
+              <span class="badge threeq">3/4 (+5 КД)</span>
+            </div>
+          </button>
+          <button class="preset-obj-card" data-preset="sandbags">
+            <span class="icon">🪨</span>
+            <div class="info">
+              <strong>Мешки / Валун</strong>
+              <span class="badge half">1/2 (+2 КД)</span>
+            </div>
+          </button>
+          <button class="preset-obj-card" data-preset="iron-door">
+            <span class="icon">🚪</span>
+            <div class="info">
+              <strong>Железная дверь</strong>
+              <span class="badge total">Полное</span>
+            </div>
+          </button>
+          <button class="preset-obj-card" data-preset="crates">
+            <span class="icon">📦</span>
+            <div class="info">
+              <strong>Штабель ящиков</strong>
+              <span class="badge threeq">3/4 (+5 КД)</span>
+            </div>
+          </button>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-title">
+          <span>Объекты на карте</span>
+          <button id="btn-clear-objects" class="btn-link danger-text">Удалить все</button>
+        </div>
+        <div id="objects-summary-list" class="objects-summary-list"></div>
+      </div>
+    </div>
+
+    <!-- Вкладка: Токены -->
+    <div class="tab-content" id="tab-tokens">
+      <div class="panel-section">
+        <div class="section-title">
+          <span>Персонажи и Монстры</span>
+          <button id="btn-quick-add-token" class="btn-primary-sm">+ Добавить</button>
+        </div>
+        <div id="tokens-roster-list" class="tokens-roster-list"></div>
+      </div>
     </div>
   </aside>
 
@@ -119,19 +621,20 @@
   <div class="modal-overlay" id="modal-token">
     <div class="modal">
       <div class="modal-header">
-        <h3>Добавить токен</h3>
+        <h3>Создать токен существа</h3>
         <button class="modal-close" data-close="modal-token">✕</button>
       </div>
       <div class="modal-body">
         <div class="quick-presets">
-          <span class="preset-label">Быстрые шаблоны:</span>
+          <span class="preset-label">Быстрые пресеты:</span>
           <div class="preset-buttons">
-            <button type="button" class="preset-btn" data-name="Воин" data-color="#3b82f6" data-hp="35">🛡️ Воин</button>
-            <button type="button" class="preset-btn" data-name="Маг" data-color="#8b5cf6" data-hp="22">🔮 Маг</button>
-            <button type="button" class="preset-btn" data-name="Плут" data-color="#10b981" data-hp="26">🗡️ Плут</button>
-            <button type="button" class="preset-btn" data-name="Гоблин" data-color="#ef4444" data-hp="12">👺 Гоблин</button>
-            <button type="button" class="preset-btn" data-name="Орк" data-color="#b91c1c" data-hp="30">👹 Орк</button>
-            <button type="button" class="preset-btn" data-name="Дракон" data-color="#dc2626" data-hp="180" data-size="3">🐉 Дракон</button>
+            <button type="button" class="preset-btn" data-name="Воин" data-color="#2563eb" data-hp="38" data-ac="18">🛡️ Воин</button>
+            <button type="button" class="preset-btn" data-name="Маг" data-color="#7c3aed" data-hp="22" data-ac="12">🔮 Маг</button>
+            <button type="button" class="preset-btn" data-name="Плут" data-color="#059669" data-hp="28" data-ac="15">🗡️ Плут</button>
+            <button type="button" class="preset-btn" data-name="Клирик" data-color="#d97706" data-hp="32" data-ac="17">✨ Клирик</button>
+            <button type="button" class="preset-btn" data-name="Гоблин" data-color="#ef4444" data-hp="12" data-ac="13">👺 Гоблин</button>
+            <button type="button" class="preset-btn" data-name="Орк" data-color="#b91c1c" data-hp="30" data-ac="14">👹 Орк</button>
+            <button type="button" class="preset-btn" data-name="Дракон" data-color="#dc2626" data-hp="178" data-ac="19" data-size="3">🐉 Дракон</button>
           </div>
         </div>
 
@@ -146,9 +649,13 @@
             <input type="number" id="token-hp-input" value="30" min="1">
           </div>
           <div class="form-group">
+            <label>Класс доспеха (AC):</label>
+            <input type="number" id="token-ac-input" value="15" min="1" max="40">
+          </div>
+          <div class="form-group">
             <label>Размер клетки:</label>
             <select id="token-size-input">
-              <option value="1">Средний (1x1)</option>
+              <option value="1">Средний / Малый (1x1)</option>
               <option value="2">Большой (2x2)</option>
               <option value="3">Огромный (3x3)</option>
               <option value="4">Громадный (4x4)</option>
@@ -159,78 +666,184 @@
         <div class="form-row">
           <div class="form-group">
             <label>Цвет рамки:</label>
-            <input type="color" id="token-color-input" value="#3b82f6">
+            <input type="color" id="token-color-input" value="#2563eb">
           </div>
-          <div class="form-group">
-            <label>Заметки / КД (AC):</label>
-            <input type="text" id="token-notes-input" placeholder="AC 16">
+          <div class="form-group flex-2">
+            <label>URL картинки токена (или пусто):</label>
+            <input type="text" id="token-avatar-input" placeholder="https://...">
           </div>
-        </div>
-
-        <div class="form-group">
-          <label>URL аватарки (или оставьте пустым):</label>
-          <input type="text" id="token-avatar-input" placeholder="https://...">
         </div>
       </div>
       <div class="modal-footer">
         <button class="btn-secondary" data-close="modal-token">Отмена</button>
-        <button class="btn-primary" id="btn-confirm-add-token">Создать</button>
+        <button class="btn-primary" id="btn-confirm-add-token">Создать токен</button>
       </div>
     </div>
   </div>
 
-  <!-- Модальное окно: Настройки карты и сетки -->
+  <!-- Модальное окно: Добавление пользовательского объекта/мебели -->
+  <div class="modal-overlay" id="modal-obstacle">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Добавить мебель или укрытие</h3>
+        <button class="modal-close" data-close="modal-obstacle">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>Название объекта:</label>
+          <input type="text" id="obj-name-input" value="Деревянная баррикада" required>
+        </div>
+
+        <div class="form-group">
+          <label>Степень укрытия (по правилам D&D 5e):</label>
+          <select id="obj-cover-select">
+            <option value="half">1/2 Укрытия (+2 к КД и спасброскам Ловкости)</option>
+            <option value="three-quarters">3/4 Укрытия (+5 к КД и спасброскам Ловкости)</option>
+            <option value="total">Полное укрытие (Цель нельзя атаковать напрямую)</option>
+          </select>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label>Ширина (в клетках):</label>
+            <input type="number" id="obj-width-input" value="2" min="1" max="10">
+          </div>
+          <div class="form-group">
+            <label>Высота (в клетках):</label>
+            <input type="number" id="obj-height-input" value="1" min="1" max="10">
+          </div>
+          <div class="form-group">
+            <label>Иконка / Эмодзи:</label>
+            <input type="text" id="obj-icon-input" value="🛡️" maxlength="4">
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label>Цвет преграды:</label>
+            <input type="color" id="obj-color-input" value="#854d0e">
+          </div>
+          <div class="form-group flex-2">
+            <label>URL картинки (опционально):</label>
+            <input type="text" id="obj-img-input" placeholder="https://...">
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-secondary" data-close="modal-obstacle">Отмена</button>
+        <button class="btn-primary" id="btn-confirm-add-obstacle">Поместить на карту</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальное окно: Карта и Сетка -->
   <div class="modal-overlay" id="modal-map">
     <div class="modal modal-wide">
       <div class="modal-header">
-        <h3>Карта и Сетка</h3>
+        <h3>Настройки карты и сетки</h3>
         <button class="modal-close" data-close="modal-map">✕</button>
       </div>
       <div class="modal-body">
         <div class="preset-maps">
-          <div class="preset-label">Готовые фэнтезийные карты:</div>
+          <div class="preset-label">Готовые тактические карты D&D:</div>
           <div class="map-cards">
-            <div class="map-card active" data-url="https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?auto=format&fit=crop&w=2000&q=80" data-title="Подземелье">
-              <span>🏰 Подземелье</span>
+            <div class="map-card active" data-url="/presets/dungeon.svg" data-title="Каменное подземелье" data-w="2000" data-h="1500">
+              <span>🏰 Подземелье Древних (2000×1500)</span>
             </div>
-            <div class="map-card" data-url="https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=2000&q=80" data-title="Древний Лес">
-              <span>🌲 Зачарованный лес</span>
+            <div class="map-card" data-url="/presets/cave.svg" data-title="Пещера монстров" data-w="2000" data-h="1500">
+              <span>⛰️ Каменная пещера (2000×1500)</span>
             </div>
-            <div class="map-card" data-url="https://images.unsplash.com/photo-1518709766631-a6a7f45921c3?auto=format&fit=crop&w=2000&q=80" data-title="Таверна">
-              <span>🍺 Старая таверна</span>
+            <div class="map-card" data-url="/presets/tavern.svg" data-title="Старая таверна" data-w="1800" data-h="1200">
+              <span>🍺 Старая таверна / Дом (1800×1200)</span>
             </div>
-            <div class="map-card" data-url="https://images.unsplash.com/photo-1509198397868-475647b2a1e5?auto=format&fit=crop&w=2000&q=80" data-title="Пещера">
-              <span>⛰️ Каменная пещера</span>
+            <div class="map-card" data-url="/presets/temple.svg" data-title="Древний храм" data-w="2000" data-h="1500">
+              <span>🏛️ Древний храм (2000×1500)</span>
+            </div>
+            <div class="map-card" data-url="/presets/forest.svg" data-title="Лесные руины" data-w="2000" data-h="1500">
+              <span>🌲 Лесные руины (2000×1500)</span>
             </div>
           </div>
         </div>
 
-        <div class="form-group">
-          <label>Или загрузить свою карту (файл):</label>
-          <input type="file" id="map-file-input" accept="image/*">
+        <!-- Локальная генерация карт на ресурсах ПК -->
+        <div class="generator-panel">
+          <div class="gen-header">
+            <div class="gen-title">⚡ Локальная нейрогенерация карт D&D (на ресурсах вашего ПК)</div>
+            <div class="gen-subtitle">Генерирует тактические боевые карты с сеткой 50px, стенами, комнатами и укрытиями специально для перемещения миниатюр. Генерация строго ограничена миром D&D.</div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group flex-2">
+              <label>Локация D&D:</label>
+              <select id="gen-map-type">
+                <option value="dungeon">🏰 Подземелье и катакомбы (комнаты, коридоры, колонны, факелы)</option>
+                <option value="cave">⛰️ Каменная пещера (подземная река, сталагмиты, светящиеся кристаллы)</option>
+                <option value="tavern">🍺 Таверна / Постоялый двор (деревянный пол, столы, бар, камин, бочки)</option>
+                <option value="house">🏠 Жилой дом / Усадьба (комнаты, мебель, укрытия)</option>
+                <option value="temple">🏛️ Заброшенный храм (мраморный пол, алтарь, колоннада, руны)</option>
+                <option value="forest">🌲 Лесные руины (грунтовая тропа, древние стены, валуны)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Размер карты:</label>
+              <select id="gen-map-size">
+                <option value="2000x1500">2000 × 1500 px (40×30 клеток) — Стандарт</option>
+                <option value="1500x1000">1500 × 1000 px (30×20 клеток) — Быстрая схватка</option>
+                <option value="2400x1600">2400 × 1600 px (48×32 клеток) — Большой рейд</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group prompt-form-group">
+            <label>Текстовое описание деталей карты (промпт):</label>
+            <input type="text" id="gen-map-prompt" placeholder="Например: каменная лестница вниз, алтарь, тюремные камеры с решетками, трон...">
+            <div class="prompt-quick-tags">
+              <span class="prompt-tag" data-tag="каменная лестница вниз">🪜 Лестница вниз</span>
+              <span class="prompt-tag" data-tag="винтовая лестница">🌀 Винтовая лестница</span>
+              <span class="prompt-tag" data-tag="кровавый алтарь и руны">🩸 Алтарь и руны</span>
+              <span class="prompt-tag" data-tag="тюремные камеры с решетками">⛓️ Тюрьма</span>
+              <span class="prompt-tag" data-tag="трон и сокровищница">👑 Трон</span>
+              <span class="prompt-tag" data-tag="каменный колодец с водой">💧 Колодец</span>
+              <span class="prompt-tag" data-tag="библиотека и книжные шкафы">📚 Библиотека</span>
+            </div>
+          </div>
+
+          <div class="gen-actions-row">
+            <button type="button" class="btn-generate-ai" id="btn-run-map-gen">
+              <span class="gen-spinner" id="gen-spinner" style="display:none;">⏳</span>
+              <span id="gen-btn-text">🎲 Сгенерировать карту на ПК</span>
+            </button>
+            <div class="gen-status-msg" id="gen-status-msg"></div>
+          </div>
         </div>
 
-        <div class="form-group">
-          <label>Или указать прямой URL картинки:</label>
-          <input type="text" id="map-url-input" placeholder="https://...">
+        <div class="form-row">
+          <div class="form-group flex-2">
+            <label>Или загрузить файл карты со своего ПК:</label>
+            <input type="file" id="map-file-input" accept="image/*">
+          </div>
+          <div class="form-group flex-2">
+            <label>Или указать прямой URL изображения:</label>
+            <input type="text" id="map-url-input" placeholder="https://...">
+          </div>
         </div>
 
         <hr class="modal-divider">
 
-        <h4>Параметры сетки D&D</h4>
+        <h4>Параметры сетки D&D 5e</h4>
         <div class="form-row">
           <div class="form-group">
             <label>Размер клетки (px):</label>
-            <input type="range" id="grid-size-slider" min="25" max="120" value="50">
+            <input type="range" id="grid-size-slider" min="30" max="120" value="50">
             <span id="grid-size-val">50 px</span>
           </div>
           <div class="form-group">
-            <label>Цвет линий:</label>
+            <label>Контраст и цвет линий сетки:</label>
             <select id="grid-color-select">
-              <option value="rgba(255, 255, 255, 0.25)">Белый (полупрозрачный)</option>
-              <option value="rgba(0, 0, 0, 0.35)">Черный (полупрозрачный)</option>
-              <option value="rgba(245, 158, 11, 0.4)">Золотой</option>
-              <option value="rgba(59, 130, 246, 0.4)">Синий</option>
+              <option value="rgba(0, 0, 0, 0.4)">Темный (высокий контраст для светлых карт)</option>
+              <option value="rgba(255, 255, 255, 0.4)">Белый (высокий контраст для темных карт)</option>
+              <option value="rgba(217, 119, 6, 0.5)">Золотой пергамент</option>
+              <option value="rgba(37, 99, 235, 0.45)">Магический синий</option>
             </select>
           </div>
         </div>
@@ -238,22 +851,26 @@
         <div class="form-row checkboxes">
           <label class="checkbox-label">
             <input type="checkbox" id="grid-enabled-check" checked>
-            Показывать сетку
+            Отображать сетку
           </label>
           <label class="checkbox-label">
             <input type="checkbox" id="snap-to-grid-check" checked>
-            Примагничивать токены к клеткам
+            Примагничивать токены и преграды к центру клеток
+          </label>
+          <label class="checkbox-label">
+            <input type="checkbox" id="collision-enabled-check" checked>
+            Физическая коллизия стен (нельзя проходить сквозь стены)
           </label>
         </div>
       </div>
       <div class="modal-footer">
         <button class="btn-secondary" data-close="modal-map">Отмена</button>
-        <button class="btn-primary" id="btn-save-map">Применить</button>
+        <button class="btn-primary" id="btn-save-map">Применить настройки</button>
       </div>
     </div>
   </div>
 
-  <!-- Контекстное меню для клика по токену -->
+  <!-- Контекстное меню токена -->
   <div id="token-context-menu" class="context-menu">
     <div class="context-title" id="ctx-token-name">Токен</div>
     <div class="ctx-hp-row">
@@ -263,11 +880,354 @@
       <button class="btn-hp-add" id="ctx-hp-add1">+1</button>
       <button class="btn-hp-add" id="ctx-hp-add">+5</button>
     </div>
-    <div class="context-item" id="ctx-edit-token">✏️ Редактировать свойства</div>
+    <div class="context-item highlight" id="ctx-target-from-here">⚔️ Атаковать выбранным оружием</div>
+    <div class="context-item" id="ctx-edit-token">✏️ Изменить параметры токена</div>
     <div class="context-item danger" id="ctx-delete-token">🗑️ Удалить токен</div>
+  </div>
+
+  <!-- Контекстное меню объекта / мебели -->
+  <div id="object-context-menu" class="context-menu">
+    <div class="context-title" id="ctx-obj-name">Преграда</div>
+    <div class="context-subtitle" id="ctx-obj-cover-info">1/2 Укрытия (+2 КД)</div>
+    <div class="context-item" id="ctx-obj-cover-half">🛡️ Сделать 1/2 укрытием (+2 КД)</div>
+    <div class="context-item" id="ctx-obj-cover-threeq">🛡️ Сделать 3/4 укрытием (+5 КД)</div>
+    <div class="context-item" id="ctx-obj-cover-total">🧱 Сделать полным укрытием</div>
+    <div class="context-item" id="ctx-obj-rotate">🔄 Повернуть на 90°</div>
+    <div class="context-item danger" id="ctx-obj-delete">🗑️ Удалить объект</div>
+  </div>
+
+  <!-- Контекстное меню стены (для удаления одной стены) -->
+  <div id="wall-context-menu" class="context-menu">
+    <div class="context-title" id="ctx-wall-title">🧱 Стена</div>
+    <div class="context-subtitle" id="ctx-wall-info">Длина: 15 ft</div>
+    <div class="context-item danger" id="ctx-wall-delete">💥 Разрушить / Удалить эту стену</div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- МОДАЛЬНОЕ ОКНО 1: ЛОББИ ВХОДА В КОМНАТУ (Room ID + Выбор DM/Игрок)     -->
+  <!-- ===================================================================== -->
+  <div class="modal-overlay open" id="modal-lobby">
+    <div class="modal modal-lobby-card">
+      <div class="modal-header lobby-header">
+        <div class="lobby-title-wrap">
+          <span class="lobby-emblem">⚔️</span>
+          <div>
+            <h2 class="cinzel-title">D&D BATTLEMAP VTT</h2>
+            <p class="lobby-subtitle">Интерактивный стол для игры с механикой укрытий D&D 5e</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-body lobby-body">
+        <!-- Шаг 1: Код комнаты -->
+        <div class="lobby-section">
+          <label class="lobby-label" for="lobby-room-input">
+            <span class="step-num">1</span> Код комнаты (6 строчных английских букв):
+          </label>
+          <div class="room-input-row">
+            <input
+              type="text"
+              id="lobby-room-input"
+              class="room-input"
+              maxlength="6"
+              placeholder="например: tavern"
+              autocomplete="off"
+              spellcheck="false"
+            >
+            <button type="button" id="btn-generate-room" class="btn-secondary-sm" title="Сгенерировать случайное имя комнаты">
+              🎲 Случайный
+            </button>
+          </div>
+          <div id="lobby-room-feedback" class="room-feedback-hint">
+            <span class="feedback-icon" id="lobby-feedback-icon">ℹ️</span>
+            <span id="lobby-feedback-text">Введите ровно 6 строчных английских букв (a-z)</span>
+          </div>
+        </div>
+
+        <!-- Шаг 2: Имя пользователя -->
+        <div class="lobby-section">
+          <label class="lobby-label" for="lobby-user-name">
+            <span class="step-num">2</span> Ваше имя / Никнейм:
+          </label>
+          <input
+            type="text"
+            id="lobby-user-name"
+            class="lobby-input"
+            placeholder="например: Мастер Влад или Арагорн"
+            maxlength="30"
+          >
+        </div>
+
+        <!-- Шаг 3: Выбор роли -->
+        <div class="lobby-section">
+          <label class="lobby-label">
+            <span class="step-num">3</span> Выберите вашу роль:
+          </label>
+          <div class="role-selection-grid">
+            <!-- Карточка DM -->
+            <div class="role-card" id="card-role-dm" data-role="dm">
+              <div class="role-card-header">
+                <span class="role-icon">👑</span>
+                <span class="role-name">Мастер (DM)</span>
+                <span class="role-status-badge badge-checking" id="dm-availability-badge">Проверка...</span>
+              </div>
+              <p class="role-desc">Полный контроль: монстры, карта, построение стен, расстановка укрытий и ведение боя.</p>
+              <div class="role-limit-note">⚠️ В комнате может быть только <strong>один</strong> Мастер!</div>
+            </div>
+
+            <!-- Карточка Player -->
+            <div class="role-card selected" id="card-role-player" data-role="player">
+              <div class="role-card-header">
+                <span class="role-icon">⚔️</span>
+                <span class="role-name">Игрок (Player)</span>
+                <span class="role-status-badge badge-free">Доступно</span>
+              </div>
+              <p class="role-desc">Управление своим героем, интерактивный лист персонажа, броски кубиков, луч укрытий.</p>
+              <div class="role-limit-note">✨ Можно загрузить скачанный файл персонажа или создать нового.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Предупреждение об ошибке входа -->
+        <div id="lobby-error-banner" class="lobby-alert hidden"></div>
+      </div>
+
+      <div class="modal-footer lobby-footer">
+        <button type="button" id="btn-lobby-proceed" class="btn-primary-large">
+          <span id="lobby-proceed-label">⚔️ Продолжить к созданию персонажа</span> ➔
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- МОДАЛЬНОЕ ОКНО 2: ЛИСТ ПЕРСОНАЖА (Создание / Экспорт / Импорт .json)   -->
+  <!-- ===================================================================== -->
+  <div class="modal-overlay" id="modal-character">
+    <div class="modal modal-character-sheet">
+      <div class="modal-header">
+        <div class="char-header-info">
+          <span class="char-icon">📜</span>
+          <div>
+            <h3 id="char-modal-title">Лист персонажа D&D 5e</h3>
+            <span class="char-subtitle" id="char-modal-subtitle">Создайте героя или загрузите скачанный файл (.json)</span>
+          </div>
+        </div>
+        <button class="modal-close" id="btn-close-char-modal" data-close="modal-character" title="Закрыть">✕</button>
+      </div>
+
+      <div class="modal-body char-sheet-body">
+        <!-- Панель быстрых действий с файлами персонажа -->
+        <div class="char-quick-actions">
+          <div class="file-action-group">
+            <button type="button" id="btn-char-import-file" class="btn-action-char" title="Загрузить ранее скачанный файл персонажа (.json)">
+              📂 Загрузить файл (.json)
+            </button>
+            <input type="file" id="char-file-picker" accept=".json" style="display: none;">
+
+            <button type="button" id="btn-char-load-local" class="btn-action-char" title="Загрузить персонажа, сохраненного в этом браузере">
+              ⚡ Загрузить последнего
+            </button>
+          </div>
+
+          <div class="file-action-group">
+            <button type="button" id="btn-char-export-file" class="btn-action-save" title="Скачать файл персонажа на свой компьютер для следующей игры">
+              💾 Скачать файл (.json)
+            </button>
+            <button type="button" id="btn-char-save-local" class="btn-action-char" title="Сохранить в память браузера">
+              💾 Сохранить в браузере
+            </button>
+          </div>
+        </div>
+
+        <div id="char-notification" class="char-status-note hidden"></div>
+
+        <!-- Основная форма листа персонажа -->
+        <div class="char-grid">
+          <!-- Левая колонка: Основные данные и параметры боя -->
+          <div class="char-col-left">
+            <div class="char-card">
+              <h4 class="char-section-title">👤 Основные данные</h4>
+              <div class="form-group">
+                <label>Имя персонажа:</label>
+                <input type="text" id="cs-name" placeholder="например: Кайле Ветрокрылый" value="Кайле Ветрокрылый" required>
+              </div>
+              <div class="form-row">
+                <div class="form-group flex-2">
+                  <label>Класс и Уровень:</label>
+                  <input type="text" id="cs-class" placeholder="например: Следопыт 3" value="Следопыт 3">
+                </div>
+                <div class="form-group flex-2">
+                  <label>Раса:</label>
+                  <input type="text" id="cs-race" placeholder="например: Эльф" value="Лесной эльф">
+                </div>
+              </div>
+            </div>
+
+            <!-- Боевые показатели -->
+            <div class="char-card">
+              <h4 class="char-section-title">🛡️ Боевые показатели</h4>
+              <div class="combat-stats-row">
+                <div class="stat-badge-box">
+                  <span class="box-label">КД (AC)</span>
+                  <input type="number" id="cs-ac" class="box-val-input" value="15" min="1" max="40">
+                </div>
+                <div class="stat-badge-box">
+                  <span class="box-label">Текущее HP</span>
+                  <input type="number" id="cs-hp" class="box-val-input hp-current" value="30" min="0">
+                </div>
+                <div class="stat-badge-box">
+                  <span class="box-label">Макс. HP</span>
+                  <input type="number" id="cs-max-hp" class="box-val-input" value="30" min="1">
+                </div>
+                <div class="stat-badge-box">
+                  <span class="box-label">Скорость</span>
+                  <input type="number" id="cs-speed" class="box-val-input" value="35" min="0" step="5">
+                  <span class="box-sub">ft</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Внешний вид токена -->
+            <div class="char-card">
+              <h4 class="char-section-title">🎨 Токен на карте</h4>
+              <div class="form-row">
+                <div class="form-group">
+                  <label>Цвет фишки:</label>
+                  <input type="color" id="cs-color" value="#10b981">
+                </div>
+                <div class="form-group flex-3">
+                  <label>Иконка / URL портрета:</label>
+                  <input type="text" id="cs-avatar" placeholder="https://... или оставьте пустым" value="">
+                </div>
+              </div>
+              <div class="preset-avatar-chips">
+                <button type="button" class="avatar-chip" data-icon="🏹" data-color="#10b981">🏹 Лучник</button>
+                <button type="button" class="avatar-chip" data-icon="⚔️" data-color="#3b82f6">⚔️ Воин</button>
+                <button type="button" class="avatar-chip" data-icon="🧙" data-color="#8b5cf6">🧙 Маг</button>
+                <button type="button" class="avatar-chip" data-icon="🗡️" data-color="#059669">🗡️ Плут</button>
+                <button type="button" class="avatar-chip" data-icon="🛡️" data-color="#d97706">🛡️ Паладин</button>
+                <button type="button" class="avatar-chip" data-icon="✝️" data-color="#f59e0b">✝️ Жрец</button>
+                <button type="button" class="avatar-chip" data-icon="🐺" data-color="#475569">🐺 Друид</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Правая колонка: 6 характеристик + Атаки + Заметки -->
+          <div class="char-col-right">
+            <!-- 6 Характеристик D&D -->
+            <div class="char-card">
+              <h4 class="char-section-title">🎲 Характеристики D&D 5e</h4>
+              <div class="abilities-grid">
+                <div class="ability-cell" data-stat="str">
+                  <span class="stat-name">СИЛ</span>
+                  <input type="number" id="cs-stat-str" class="stat-input" value="12" min="1" max="30">
+                  <span class="stat-mod" id="cs-mod-str">+1</span>
+                </div>
+                <div class="ability-cell" data-stat="dex">
+                  <span class="stat-name">ЛОВ</span>
+                  <input type="number" id="cs-stat-dex" class="stat-input" value="16" min="1" max="30">
+                  <span class="stat-mod" id="cs-mod-dex">+3</span>
+                </div>
+                <div class="ability-cell" data-stat="con">
+                  <span class="stat-name">ТЕЛ</span>
+                  <input type="number" id="cs-stat-con" class="stat-input" value="14" min="1" max="30">
+                  <span class="stat-mod" id="cs-mod-con">+2</span>
+                </div>
+                <div class="ability-cell" data-stat="int">
+                  <span class="stat-name">ИНТ</span>
+                  <input type="number" id="cs-stat-int" class="stat-input" value="10" min="1" max="30">
+                  <span class="stat-mod" id="cs-mod-int">+0</span>
+                </div>
+                <div class="ability-cell" data-stat="wis">
+                  <span class="stat-name">МДР</span>
+                  <input type="number" id="cs-stat-wis" class="stat-input" value="14" min="1" max="30">
+                  <span class="stat-mod" id="cs-mod-wis">+2</span>
+                </div>
+                <div class="ability-cell" data-stat="cha">
+                  <span class="stat-name">ХАР</span>
+                  <input type="number" id="cs-stat-cha" class="stat-input" value="8" min="1" max="30">
+                  <span class="stat-mod" id="cs-mod-cha">-1</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Атаки и заклинания -->
+            <div class="char-card">
+              <h4 class="char-section-title">⚔️ Оружие, атаки и заклинания</h4>
+              <textarea id="cs-attacks" rows="3" class="char-textarea" placeholder="например: Длинный лук (+5 к атаке, 1d8+3 колющий, 150/600 ft)&#10;Короткий меч (+5 к атаке, 1d6+3 колющий)">Длинный лук (+5 к атаке, 1d8+3 колющий, 150/600 ft)&#10;Короткий меч (+5 к атаке, 1d6+3 колющий)</textarea>
+            </div>
+
+            <!-- Умения и заметки -->
+            <div class="char-card">
+              <h4 class="char-section-title">📜 Умения, инвентарь и заметки</h4>
+              <textarea id="cs-notes" rows="3" class="char-textarea" placeholder="Темное зрение 60 ft, Скрытный охотник, Зелье лечения x2...">Темное зрение 60 ft, Естественная маскировка, Колчан со стрелами (20 шт)</textarea>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer char-modal-footer">
+        <div class="footer-left">
+          <button type="button" id="btn-char-download-bottom" class="btn-secondary" title="Скачать .json файл себе на ПК, чтобы загрузить завтра!">
+            💾 Скачать файл (.json)
+          </button>
+        </div>
+        <div class="footer-right">
+          <button type="button" class="btn-secondary" id="btn-char-back-to-lobby" style="display: none;">
+            ⬅ Назад в лобби
+          </button>
+          <button type="button" id="btn-char-confirm" class="btn-primary-large">
+            ⚔️ Войти на карту с этим персонажем
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальное окно: Достроить область (Selective Inpainting) -->
+  <div class="modal-overlay" id="modal-inpaint">
+    <div class="modal modal-inpaint-card">
+      <div class="modal-header">
+        <div class="inpaint-header-title" style="display:flex; align-items:center; gap:10px;">
+          <span class="inpaint-header-icon" style="font-size:24px;">🖌️</span>
+          <div>
+            <h3 style="margin:0; font-size:16px;">Достроить область карты</h3>
+            <span class="modal-subtitle" id="inpaint-selection-info" style="font-size:12px; color:var(--text-muted);">Выделена область: 5 × 6 клеток (25 × 30 ft)</span>
+          </div>
+        </div>
+        <button class="modal-close" data-close="modal-inpaint">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="inpaint-prompt-input" style="font-weight:600; margin-bottom:6px; display:block;">Что сгенерировать в этой области?</label>
+          <textarea id="inpaint-prompt-input" rows="3" class="form-input" placeholder="Например: комната с сундуком мимиком и проходом от ближайшей комнаты" style="width:100%; box-sizing:border-box; border-radius:8px; padding:8px 10px; font-size:13px;"></textarea>
+        </div>
+        <div class="prompt-quick-tags" id="inpaint-quick-tags" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
+          <span class="prompt-tag" data-prompt="добавь сюда комнату с сундуком мимиком и добавь путь от ближайшей комнаты">🦷 Мимик и проход</span>
+          <span class="prompt-tag" data-prompt="арена для босса с троном, колоннами и опасной лавой">💀 Арена для босса</span>
+          <span class="prompt-tag" data-prompt="сокровищница с коваными сундуками и золотом">💰 Сокровищница</span>
+          <span class="prompt-tag" data-prompt="кровавый алтарь с магическими рунами">🩸 Алтарь и руны</span>
+          <span class="prompt-tag" data-prompt="каменная винтовая лестница в глубокие катакомбы">🌀 Лестница вниз</span>
+        </div>
+        <div class="form-group" style="margin-top: 14px;">
+          <label class="checkbox-label" style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:13px;">
+            <input type="checkbox" id="inpaint-autoconnect-check" checked style="width:16px; height:16px; cursor:pointer;">
+            <span>Автоматически соединить проходом/коридором с ближайшей комнатой</span>
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer" style="display:flex; justify-content:flex-end; gap:10px;">
+        <button class="btn-secondary" data-close="modal-inpaint">Отмена</button>
+        <button class="btn-primary" id="btn-confirm-inpaint">
+          <span class="btn-icon">⚡</span> Сгенерировать и достроить
+        </button>
+      </div>
+    </div>
   </div>
 
   <script src="/socket.io/socket.io.js"></script>
   <script src="app.js"></script>
+  <script src="world_map.js"></script>
 </body>
 </html>

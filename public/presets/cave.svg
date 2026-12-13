@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 1500" width="2000" height="1500">
+  <defs>
+    <!-- Паттерн каменной породы пещеры -->
+    <pattern id="caveStone" width="120" height="120" patternUnits="userSpaceOnUse">
+      <rect width="120" height="120" fill="#252422" />
+      <circle cx="25" cy="25" r="22" fill="#302e2b" />
+      <circle cx="85" cy="40" r="28" fill="#3a3733" />
+      <circle cx="45" cy="85" r="24" fill="#2a2825" />
+      <circle cx="100" cy="100" r="20" fill="#35332f" />
+    </pattern>
+
+    <!-- Подземная река -->
+    <linearGradient id="waterGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f4c5c" stop-opacity="0.9" />
+      <stop offset="50%" stop-color="#146a7d" stop-opacity="0.8" />
+      <stop offset="100%" stop-color="#0b3948" stop-opacity="0.95" />
+    </linearGradient>
+
+    <!-- Магическое свечение грибов/кристаллов -->
+    <radialGradient id="crystalGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#48cae4" stop-opacity="0.9" />
+      <stop offset="40%" stop-color="#0096c7" stop-opacity="0.4" />
+      <stop offset="100%" stop-color="#03045e" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="purpleGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#c77dff" stop-opacity="0.9" />
+      <stop offset="50%" stop-color="#7b2cbf" stop-opacity="0.3" />
+      <stop offset="100%" stop-color="#10002b" stop-opacity="0" />
+    </radialGradient>
+
+    <pattern id="grid50" width="50" height="50" patternUnits="userSpaceOnUse">
+      <rect width="50" height="50" fill="none" stroke="rgba(255, 255, 255, 0.07)" stroke-width="1" />
+    </pattern>
+
+    <filter id="rockShadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="3" dy="5" stdDeviation="6" flood-color="#000000" flood-opacity="0.8" />
+    </filter>
+  </defs>
+
+  <!-- Черный монолит скалы -->
+  <rect width="2000" height="1500" fill="#141413" />
+
+  <!-- Большой пещерный грот (вырезанное пространство пола) -->
+  <path d="M 300 250 C 600 150, 1100 180, 1500 200 C 1850 250, 1900 600, 1800 950 C 1750 1250, 1400 1400, 1050 1350 C 700 1380, 300 1300, 200 1000 C 100 750, 150 400, 300 250 Z" fill="url(#caveStone)" />
+
+  <!-- Боковое ответвление (логово босса / гнездо) -->
+  <path d="M 250 550 C 50 500, 20 800, 200 850 Z" fill="url(#caveStone)" />
+
+  <!-- Подземная река/ручей через пещеру -->
+  <path d="M 850 180 Q 950 450, 900 700 T 1150 1000 Q 1250 1200, 1300 1380 L 1420 1370 Q 1380 1150, 1260 980 T 1020 680 Q 1060 420, 970 190 Z" fill="url(#waterGrad)" />
+
+  <!-- Деревянный мостик через реку -->
+  <rect x="910" y="660" width="120" height="50" fill="#785938" stroke="#4a3722" stroke-width="3" rx="2" transform="rotate(12, 970, 685)" />
+  <line x1="930" y1="655" x2="930" y2="715" stroke="#3d2c1b" stroke-width="2" />
+  <line x1="970" y1="660" x2="970" y2="720" stroke="#3d2c1b" stroke-width="2" />
+  <line x1="1010" y1="665" x2="1010" y2="725" stroke="#3d2c1b" stroke-width="2" />
+
+  <!-- Сталагмиты и валуны (тактические укрытия) -->
+  <g filter="url(#rockShadow)">
+    <circle cx="550" cy="450" r="45" fill="#47443e" stroke="#2b2925" stroke-width="4" />
+    <circle cx="700" cy="850" r="55" fill="#47443e" stroke="#2b2925" stroke-width="4" />
+    <circle cx="1450" cy="450" r="60" fill="#47443e" stroke="#2b2925" stroke-width="4" />
+    <circle cx="1550" cy="900" r="50" fill="#47443e" stroke="#2b2925" stroke-width="4" />
+    <circle cx="600" cy="1150" r="40" fill="#47443e" stroke="#2b2925" stroke-width="4" />
+    
+    <!-- Скопление мелких камней -->
+    <ellipse cx="400" cy="750" rx="30" ry="20" fill="#524e47" stroke="#2b2925" stroke-width="3" />
+    <ellipse cx="1250" cy="350" rx="25" ry="35" fill="#524e47" stroke="#2b2925" stroke-width="3" />
+  </g>
+
+  <!-- Люминесцентные кристаллы и подземные грибы -->
+  <g>
+    <circle cx="450" cy="350" r="180" fill="url(#crystalGlow)" />
+    <polygon points="450,335 456,350 450,365 444,350" fill="#e0fbfc" />
+
+    <circle cx="1600" cy="650" r="220" fill="url(#purpleGlow)" />
+    <polygon points="1600,630 1610,650 1600,670 1590,650" fill="#f72585" />
+
+    <circle cx="750" cy="1200" r="160" fill="url(#crystalGlow)" />
+    <polygon points="750,1185 756,1200 750,1215 744,1200" fill="#90e0ef" />
+  </g>
+
+</svg>

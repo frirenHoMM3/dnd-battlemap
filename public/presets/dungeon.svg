@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 1500" width="2000" height="1500">
+  <defs>
+    <!-- Паттерн каменного пола (1 плита = ровно 1 клетка 50x50px) -->
+    <pattern id="flagstone" width="50" height="50" patternUnits="userSpaceOnUse">
+      <rect width="50" height="50" fill="#23262f" />
+      <rect x="1" y="1" width="48" height="48" fill="#353945" rx="1" />
+      <line x1="1" y1="1" x2="49" y2="1" stroke="rgba(255,255,255,0.12)" stroke-width="1" />
+      <line x1="1" y1="1" x2="1" y2="49" stroke="rgba(255,255,255,0.12)" stroke-width="1" />
+      <line x1="49" y1="1" x2="49" y2="49" stroke="rgba(0,0,0,0.3)" stroke-width="1" />
+      <line x1="1" y1="49" x2="49" y2="49" stroke="rgba(0,0,0,0.3)" stroke-width="1" />
+    </pattern>
+
+    <!-- Сетка D&D 50px -->
+    <pattern id="grid50" width="50" height="50" patternUnits="userSpaceOnUse">
+      <rect width="50" height="50" fill="none" stroke="rgba(255, 255, 255, 0.08)" stroke-width="1" />
+    </pattern>
+
+    <!-- Факелы / Радиальное освещение -->
+    <radialGradient id="torchGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffb703" stop-opacity="0.85" />
+      <stop offset="35%" stop-color="#fb8500" stop-opacity="0.45" />
+      <stop offset="70%" stop-color="#d97706" stop-opacity="0.15" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Тень от стен -->
+    <filter id="wallShadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#000000" flood-opacity="0.8" />
+    </filter>
+  </defs>
+
+  <!-- Темный фон пустоты -->
+  <rect width="2000" height="1500" fill="#121318" />
+
+  <!-- Зоны пола комнат и коридоров -->
+  <g fill="url(#flagstone)">
+    <!-- Главный зал -->
+    <rect x="200" y="200" width="600" height="500" />
+    <!-- Коридор направо -->
+    <rect x="800" y="400" width="300" height="150" />
+    <!-- Восточный зал со святилищем -->
+    <rect x="1100" y="250" width="650" height="450" />
+    <!-- Южный коридор из главного зала -->
+    <rect x="400" y="700" width="150" height="300" />
+    <!-- Юго-западный арсенал -->
+    <rect x="150" y="1000" width="500" height="350" />
+    <!-- Центральный соединительный коридор -->
+    <rect x="650" y="1100" width="500" height="150" />
+    <!-- Юго-восточный тронный зал -->
+    <rect x="1150" y="850" width="650" height="500" />
+    <!-- Соединительный переход на восток -->
+    <rect x="1350" y="700" width="150" height="150" />
+  </g>
+
+  <!-- Стены с тенью -->
+  <g filter="url(#wallShadow)" fill="#1e2129" stroke="#3b4252" stroke-width="5">
+    <!-- Внешние границы главного зала -->
+    <path d="M 195 195 L 805 195 L 805 395 L 800 395 L 800 200 L 200 200 L 200 705 L 395 705 L 395 700 L 205 700 Z" />
+    <path d="M 555 700 L 555 705 L 800 705 L 800 555 L 805 555 L 805 705 L 805 710 L 550 710 Z" />
+
+    <!-- Колонны главного зала -->
+    <rect x="350" y="350" width="50" height="50" rx="6" fill="#4c566a" stroke="#d8dee9" stroke-width="2" />
+    <rect x="600" y="350" width="50" height="50" rx="6" fill="#4c566a" stroke="#d8dee9" stroke-width="2" />
+    <rect x="350" y="550" width="50" height="50" rx="6" fill="#4c566a" stroke="#d8dee9" stroke-width="2" />
+    <rect x="600" y="550" width="50" height="50" rx="6" fill="#4c566a" stroke="#d8dee9" stroke-width="2" />
+
+    <!-- Внутренние стены восточного зала -->
+    <rect x="1095" y="245" width="660" height="15" fill="#2e3440" />
+    <rect x="1750" y="245" width="15" height="460" fill="#2e3440" />
+    <rect x="1095" y="695" width="255" height="15" fill="#2e3440" />
+    <rect x="1500" y="695" width="255" height="15" fill="#2e3440" />
+    <rect x="1095" y="245" width="15" height="155" fill="#2e3440" />
+    <rect x="1095" y="550" width="15" height="150" fill="#2e3440" />
+
+    <!-- Алтарный помост в восточном зале -->
+    <rect x="1400" y="350" width="150" height="100" rx="8" fill="#434c5e" stroke="#88c0d0" stroke-width="2" />
+    <text x="1475" y="410" fill="#eceff4" font-family="Arial, sans-serif" font-size="20" font-weight="bold" text-anchor="middle">АРТЕФАКТ</text>
+
+    <!-- Колонны тронного зала -->
+    <circle cx="1300" cy="1000" r="24" fill="#4c566a" stroke="#d8dee9" stroke-width="2" />
+    <circle cx="1650" cy="1000" r="24" fill="#4c566a" stroke="#d8dee9" stroke-width="2" />
+    <circle cx="1300" cy="1200" r="24" fill="#4c566a" stroke="#d8dee9" stroke-width="2" />
+    <circle cx="1650" cy="1200" r="24" fill="#4c566a" stroke="#d8dee9" stroke-width="2" />
+
+    <!-- Трон -->
+    <rect x="1440" y="1250" width="80" height="60" rx="4" fill="#5e81ac" stroke="#ebcb8b" stroke-width="3" />
+  </g>
+
+  <!-- Освещение факелами (Свет и атмосфера D&D) -->
+  <g>
+    <circle cx="210" cy="300" r="160" fill="url(#torchGlow)" />
+    <circle cx="210" cy="300" r="6" fill="#ffeb3b" />
+
+    <circle cx="790" cy="300" r="160" fill="url(#torchGlow)" />
+    <circle cx="790" cy="300" r="6" fill="#ffeb3b" />
+
+    <circle cx="1110" cy="320" r="180" fill="url(#torchGlow)" />
+    <circle cx="1110" cy="320" r="6" fill="#ffeb3b" />
+
+    <circle cx="1740" cy="320" r="180" fill="url(#torchGlow)" />
+    <circle cx="1740" cy="320" r="6" fill="#ffeb3b" />
+
+    <circle cx="1475" cy="900" r="200" fill="url(#torchGlow)" />
+    <circle cx="1475" cy="900" r="6" fill="#ffeb3b" />
+
+    <circle cx="475" cy="1150" r="160" fill="url(#torchGlow)" />
+    <circle cx="475" cy="1150" r="6" fill="#ffeb3b" />
+  </g>
+
+</svg>

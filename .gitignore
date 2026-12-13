@@ -147,3 +147,12 @@ vite.config.ts.timestamp-*
 
 # Turbo Repo
 .turbo
+
+# Project backups and user uploads
+backups/
+public/uploads/
+public/maps/world_map_*.png
+public/maps/world_map_*.svg
+!public/maps/world_map_default.png
+!public/maps/.gitkeep
+

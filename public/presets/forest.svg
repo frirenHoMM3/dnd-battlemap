@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 1500" width="2000" height="1500">
+  <defs>
+    <!-- Паттерн лесной травы -->
+    <pattern id="forestGrass" width="100" height="100" patternUnits="userSpaceOnUse">
+      <rect width="100" height="100" fill="#2d4a22" />
+      <circle cx="20" cy="20" r="18" fill="#355828" />
+      <circle cx="70" cy="30" r="22" fill="#28421e" />
+      <circle cx="35" cy="75" r="24" fill="#385e2b" />
+      <circle cx="85" cy="80" r="19" fill="#315225" />
+    </pattern>
+
+    <!-- Грунтовая лесная тропа -->
+    <linearGradient id="dirtTrail" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7f5539" />
+      <stop offset="50%" stop-color="#9c6644" />
+      <stop offset="100%" stop-color="#6f452a" />
+    </linearGradient>
+
+    <!-- Тень от валунов и деревьев -->
+    <filter id="forestShadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="6" dy="8" stdDeviation="7" flood-color="#0b1708" flood-opacity="0.75" />
+    </filter>
+
+    <!-- Сетка D&D 50px -->
+    <pattern id="grid50" width="50" height="50" patternUnits="userSpaceOnUse">
+      <rect width="50" height="50" fill="none" stroke="rgba(255, 255, 255, 0.08)" stroke-width="1" />
+    </pattern>
+  </defs>
+
+  <!-- Фон густого леса -->
+  <rect width="2000" height="1500" fill="url(#forestGrass)" />
+
+  <!-- Извилистая грунтовая дорога сквозь лес -->
+  <path d="M 0 650 Q 500 550, 900 700 T 1500 850 Q 1800 800, 2000 750 L 2000 900 Q 1750 950, 1450 1000 T 850 850 Q 450 720, 0 800 Z" fill="url(#dirtTrail)" />
+
+  <!-- Развалины древней каменной крепости (стены для укрытия) -->
+  <g filter="url(#forestShadow)" fill="#6c757d" stroke="#343a40" stroke-width="4">
+    <!-- Северо-западные руины -->
+    <path d="M 400 250 L 850 250 L 850 300 L 450 300 L 450 550 L 400 550 Z" />
+    <path d="M 700 300 L 700 600 L 650 600 L 650 350 L 550 350 L 550 300 Z" />
+
+    <!-- Восточные руины (башня) -->
+    <rect x="1300" y="200" width="350" height="50" rx="4" />
+    <rect x="1600" y="250" width="50" height="300" rx="4" />
+    <rect x="1300" y="500" width="200" height="50" rx="4" />
+
+    <!-- Южные полуразрушенные укрепления -->
+    <rect x="500" y="1100" width="400" height="50" rx="4" />
+    <rect x="500" y="1150" width="50" height="200" rx="4" />
+    <rect x="1100" y="1150" width="450" height="50" rx="4" />
+  </g>
+
+  <!-- Древний рунный монолит в центре руин -->
+  <g filter="url(#forestShadow)">
+    <rect x="600" y="400" width="80" height="80" rx="10" fill="#495057" stroke="#00f5d4" stroke-width="3" />
+    <circle cx="640" cy="440" r="20" fill="none" stroke="#00f5d4" stroke-width="3" />
+    <text x="640" y="446" fill="#00f5d4" font-family="Arial" font-size="16" font-weight="bold" text-anchor="middle">⚡</text>
+  </g>
+
+  <!-- Массивные замшелые валуны и деревья (тактические укрытия) -->
+  <g filter="url(#forestShadow)">
+    <!-- Кроны деревьев (вид сверху) -->
+    <circle cx="200" cy="200" r="90" fill="#1b4332" stroke="#081c15" stroke-width="4" />
+    <circle cx="200" cy="200" r="50" fill="#2d6a4f" />
+
+    <circle cx="1100" cy="200" r="85" fill="#1b4332" stroke="#081c15" stroke-width="4" />
+    <circle cx="1100" cy="200" r="45" fill="#2d6a4f" />
+
+    <circle cx="1850" cy="400" r="100" fill="#1b4332" stroke="#081c15" stroke-width="4" />
+    <circle cx="1850" cy="400" r="60" fill="#2d6a4f" />
+
+    <circle cx="250" cy="1250" r="95" fill="#1b4332" stroke="#081c15" stroke-width="4" />
+    <circle cx="250" cy="1250" r="50" fill="#2d6a4f" />
+
+    <circle cx="1750" cy="1200" r="110" fill="#1b4332" stroke="#081c15" stroke-width="4" />
+    <circle cx="1750" cy="1200" r="65" fill="#2d6a4f" />
+
+    <!-- Каменные валуны у дороги -->
+    <ellipse cx="650" cy="950" rx="55" ry="40" fill="#5c677d" stroke="#33415c" stroke-width="4" />
+    <ellipse cx="1200" cy="650" rx="45" ry="35" fill="#5c677d" stroke="#33415c" stroke-width="4" />
+    <ellipse cx="1400" cy="1050" rx="60" ry="45" fill="#5c677d" stroke="#33415c" stroke-width="4" />
+  </g>
+
+</svg>

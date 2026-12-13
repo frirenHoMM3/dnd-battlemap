@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 1500" width="2000" height="1500">
+  <defs>
+    <!-- Мраморный шахматный пол святилища -->
+    <pattern id="marbleTiles" width="100" height="100" patternUnits="userSpaceOnUse">
+      <rect width="100" height="100" fill="#e9ecef" />
+      <rect x="0" y="0" width="50" height="50" fill="#ced4da" />
+      <rect x="50" y="50" width="50" height="50" fill="#ced4da" />
+      <line x1="0" y1="50" x2="100" y2="50" stroke="#adb5bd" stroke-width="1.5" />
+      <line x1="50" y1="0" x2="50" y2="100" stroke="#adb5bd" stroke-width="1.5" />
+    </pattern>
+
+    <!-- Сетка D&D 50px -->
+    <pattern id="grid50" width="50" height="50" patternUnits="userSpaceOnUse">
+      <rect width="50" height="50" fill="none" stroke="rgba(0, 0, 0, 0.12)" stroke-width="1" />
+    </pattern>
+
+    <!-- Священное сияние алтаря -->
+    <radialGradient id="holyGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fee440" stop-opacity="0.9" />
+      <stop offset="35%" stop-color="#ffd166" stop-opacity="0.4" />
+      <stop offset="70%" stop-color="#00bbf9" stop-opacity="0.1" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Чаши с синим пламенем -->
+    <radialGradient id="blueBrazier" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#00f5d4" stop-opacity="0.85" />
+      <stop offset="50%" stop-color="#00bbf9" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+    </radialGradient>
+
+    <filter id="templeShadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#1b263b" flood-opacity="0.5" />
+    </filter>
+  </defs>
+
+  <!-- Темный каменный фундамент вокруг храма -->
+  <rect width="2000" height="1500" fill="#212529" />
+
+  <!-- Стилобат / Мраморный пол храма -->
+  <rect x="200" y="150" width="1600" height="1200" fill="url(#marbleTiles)" stroke="#6c757d" stroke-width="8" filter="url(#templeShadow)" />
+
+  <!-- Священный круг призыва в центре -->
+  <circle cx="1000" cy="750" r="280" fill="none" stroke="#48cae4" stroke-width="4" stroke-dasharray="16,8" />
+  <circle cx="1000" cy="750" r="220" fill="none" stroke="#0096c7" stroke-width="3" />
+  <!-- Восьмиконечная звезда внутри -->
+  <polygon points="1000,550 1050,700 1200,750 1050,800 1000,950 950,800 800,750 950,700" fill="none" stroke="#0077b6" stroke-width="3" />
+  <circle cx="1000" cy="750" r="40" fill="#03045e" stroke="#90e0ef" stroke-width="2" />
+
+  <!-- Внутренние стены святилища (северная часть) -->
+  <rect x="350" y="150" width="1300" height="20" fill="#495057" />
+  <rect x="350" y="150" width="20" height="400" fill="#495057" />
+  <rect x="1630" y="150" width="20" height="400" fill="#495057" />
+
+  <!-- Священный Алтарь на возвышении (Север) -->
+  <rect x="850" y="250" width="300" height="120" rx="8" fill="#343a40" stroke="#f8f9fa" stroke-width="4" filter="url(#templeShadow)" />
+  <circle cx="1000" cy="310" r="180" fill="url(#holyGlow)" />
+  <text x="1000" y="320" fill="#f8f9fa" font-family="Arial, serif" font-size="22" font-weight="bold" text-anchor="middle">СВЯЩЕННЫЙ АЛТАРЬ</text>
+
+  <!-- Величественная колоннада (по 6 мраморных колонн с каждой стороны) -->
+  <g filter="url(#templeShadow)">
+    <!-- Западный ряд колонн -->
+    <circle cx="550" cy="350" r="32" fill="#adb5bd" stroke="#495057" stroke-width="4" />
+    <circle cx="550" cy="550" r="32" fill="#adb5bd" stroke="#495057" stroke-width="4" />
+    <circle cx="550" cy="750" r="32" fill="#adb5bd" stroke="#495057" stroke-width="4" />
+    <circle cx="550" cy="950" r="32" fill="#adb5bd" stroke="#495057" stroke-width="4" />
+    <circle cx="550" cy="1150" r="32" fill="#adb5bd" stroke="#495057" stroke-width="4" />
+
+    <!-- Восточный ряд колонн -->
+    <circle cx="1450" cy="350" r="32" fill="#adb5bd" stroke="#495057" stroke-width="4" />
+    <circle cx="1450" cy="550" r="32" fill="#adb5bd" stroke="#495057" stroke-width="4" />
+    <circle cx="1450" cy="750" r="32" fill="#adb5bd" stroke="#495057" stroke-width="4" />
+    <circle cx="1450" cy="950" r="32" fill="#adb5bd" stroke="#495057" stroke-width="4" />
+    <circle cx="1450" cy="1150" r="32" fill="#adb5bd" stroke="#495057" stroke-width="4" />
+  </g>
+
+  <!-- Чаши с вечным магическим огнем -->
+  <g>
+    <circle cx="750" cy="310" r="120" fill="url(#blueBrazier)" />
+    <circle cx="750" cy="310" r="18" fill="#00bbf9" stroke="#0077b6" stroke-width="3" />
+
+    <circle cx="1250" cy="310" r="120" fill="url(#blueBrazier)" />
+    <circle cx="1250" cy="310" r="18" fill="#00bbf9" stroke="#0077b6" stroke-width="3" />
+
+    <circle cx="750" cy="1150" r="120" fill="url(#blueBrazier)" />
+    <circle cx="750" cy="1150" r="18" fill="#00bbf9" stroke="#0077b6" stroke-width="3" />
+
+    <circle cx="1250" cy="1150" r="120" fill="url(#blueBrazier)" />
+    <circle cx="1250" cy="1150" r="18" fill="#00bbf9" stroke="#0077b6" stroke-width="3" />
+  </g>
+
+</svg>
