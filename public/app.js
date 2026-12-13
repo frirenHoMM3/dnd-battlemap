@@ -176,6 +176,7 @@ loadMapImage(state.map.url);
 
 socket.on('init_state', (roomData) => {
   if (roomData.map) state.map = { ...state.map, ...roomData.map };
+  if (roomData.activeSceneId) state.activeSceneId = roomData.activeSceneId;
   state.tokens = roomData.tokens || [];
   state.walls = roomData.walls || [];
   state.objects = roomData.objects || [];
@@ -206,6 +207,16 @@ function setupCanvasDimensions(w, h) {
   wallsCanvas.height = h;
   effectsCanvas.width = w;
   effectsCanvas.height = h;
+  const drawingsCvs = document.getElementById('drawings-canvas');
+  if (drawingsCvs) {
+    drawingsCvs.width = w;
+    drawingsCvs.height = h;
+  }
+  const lightingCvs = document.getElementById('lighting-canvas');
+  if (lightingCvs) {
+    lightingCvs.width = w;
+    lightingCvs.height = h;
+  }
 
   world.style.width = `${w}px`;
   world.style.height = `${h}px`;
@@ -213,6 +224,8 @@ function setupCanvasDimensions(w, h) {
   drawProceduralBackground();
   drawGrid();
   drawWalls();
+  if (window.VttDrawFx) window.VttDrawFx.renderDrawings();
+  if (window.VttLighting) window.VttLighting.requestRender();
 }
 
 // ---------------- Процедурный красивый фон ----------------
@@ -552,8 +565,15 @@ viewport.addEventListener('mousedown', (e) => {
       return;
     }
 
+    // 7. Инструмент: Рисование / AoE фигуры / FX эффекты
+    if (window.VttDrawFx && window.VttDrawFx.handleMouseDown(e, worldPos)) {
+      return;
+    }
+
     // Клик на свободное поле в режиме 'select' — панорамирование
-    if (e.target === viewport || e.target === mapImg || e.target === gridCanvas || e.target === wallsCanvas || e.target === bgCanvas || e.target === effectsCanvas) {
+    const drawingsCvs = document.getElementById('drawings-canvas');
+    const lightingCvs = document.getElementById('lighting-canvas');
+    if (e.target === viewport || e.target === mapImg || e.target === gridCanvas || e.target === wallsCanvas || e.target === bgCanvas || e.target === effectsCanvas || e.target === drawingsCvs || e.target === lightingCvs) {
       startPan(e.clientX, e.clientY);
     }
   }
@@ -613,6 +633,11 @@ window.addEventListener('mousemove', (e) => {
     return;
   }
 
+  // Отрисовка превью рисования / AoE фигуры
+  if (window.VttDrawFx && window.VttDrawFx.handleMouseMove(worldPos)) {
+    return;
+  }
+
   // Перетаскивание токена с пунктирным маршрутом (толщиной в полклетки) и проверкой коллизий
   if (state.draggingTokenId) {
     let targetX = worldPos.x - state.dragOffset.x;
@@ -641,6 +666,7 @@ window.addEventListener('mousemove', (e) => {
       token.x = targetX;
       token.y = targetY;
       updateTokenDomPosition(token);
+      if (window.VttLighting) window.VttLighting.requestRender();
 
       // Расчет расстояния и оставшейся скорости существа
       const gs = state.map.gridSize;
@@ -665,6 +691,10 @@ window.addEventListener('mousemove', (e) => {
   }
 
   // Перетаскивание объекта мебели
+  if (window.VttDrawFx) {
+    window.VttDrawFx.handleMouseUp();
+  }
+
   if (state.draggingObjectId) {
     let targetX = worldPos.x - state.objDragOffset.x;
     let targetY = worldPos.y - state.objDragOffset.y;
@@ -787,6 +817,10 @@ window.addEventListener('mouseup', () => {
     }
 
     state.draggingTokenId = null;
+  }
+
+  if (window.VttDrawFx) {
+    window.VttDrawFx.handleMouseUp();
   }
 
   if (state.draggingObjectId) {
@@ -1664,6 +1698,7 @@ function createTokenElement(token) {
   });
 
   tokensLayer.appendChild(el);
+  if (window.VttDrawFx) window.VttDrawFx.decorateTokenElement(el, token);
   updateTokenDomPosition(token);
 }
 
@@ -1672,6 +1707,8 @@ function updateTokenDomPosition(token) {
   if (!el) return;
   el.style.left = `${token.x}px`;
   el.style.top = `${token.y}px`;
+  if (window.VttLighting) window.VttLighting.requestRender();
+  if (window.VttDrawFx) window.VttDrawFx.renderDrawings();
 }
 
 function findTokenNear(x, y) {
@@ -1772,6 +1809,7 @@ socket.on('wall_created', (newWall) => {
   state.walls.push(newWall);
   drawWalls();
   updateWallsSummaryList();
+  if (window.VttLighting) window.VttLighting.requestRender();
 });
 
 socket.on('wall_deleted', (wallId) => {
@@ -1779,6 +1817,7 @@ socket.on('wall_deleted', (wallId) => {
   if (state.hoveredWallId === wallId) state.hoveredWallId = null;
   drawWalls();
   updateWallsSummaryList();
+  if (window.VttLighting) window.VttLighting.requestRender();
 });
 
 socket.on('walls_cleared', () => {
@@ -1786,12 +1825,14 @@ socket.on('walls_cleared', () => {
   state.hoveredWallId = null;
   drawWalls();
   updateWallsSummaryList();
+  if (window.VttLighting) window.VttLighting.requestRender();
 });
 
 socket.on('object_created', (newObj) => {
   state.objects.push(newObj);
   createObjectElement(newObj);
   updateObjectsSummaryList();
+  if (window.VttLighting) window.VttLighting.requestRender();
 });
 
 socket.on('object_moved', ({ id, x, y }) => {
@@ -1800,6 +1841,7 @@ socket.on('object_moved', ({ id, x, y }) => {
     obj.x = x;
     obj.y = y;
     updateObjectDomPosition(obj);
+    if (window.VttLighting) window.VttLighting.requestRender();
   }
 });
 
@@ -1809,6 +1851,7 @@ socket.on('object_updated', (updatedObj) => {
     state.objects[idx] = updatedObj;
     renderObjects();
     updateObjectsSummaryList();
+    if (window.VttLighting) window.VttLighting.requestRender();
   }
 });
 
@@ -1817,12 +1860,14 @@ socket.on('object_deleted', (id) => {
   const el = document.querySelector(`[data-obj-id="${id}"]`);
   if (el) el.remove();
   updateObjectsSummaryList();
+  if (window.VttLighting) window.VttLighting.requestRender();
 });
 
 socket.on('objects_cleared', () => {
   state.objects = [];
   renderObjects();
   updateObjectsSummaryList();
+  if (window.VttLighting) window.VttLighting.requestRender();
 });
 
 // Socket: Токены
@@ -1839,6 +1884,7 @@ socket.on('token_created', (token) => {
   state.tokens.push(token);
   createTokenElement(token);
   updateTokensRosterList();
+  if (window.VttLighting) window.VttLighting.requestRender();
 });
 
 socket.on('token_updated', (token) => {
@@ -1847,6 +1893,7 @@ socket.on('token_updated', (token) => {
     state.tokens[idx] = token;
     renderTokens();
     updateTokensRosterList();
+    if (window.VttLighting) window.VttLighting.requestRender();
   }
 });
 
@@ -1855,6 +1902,7 @@ socket.on('token_deleted', (id) => {
   const el = document.querySelector(`[data-token-id="${id}"]`);
   if (el) el.remove();
   updateTokensRosterList();
+  if (window.VttLighting) window.VttLighting.requestRender();
 });
 
 // Socket: Бой и Инициатива D&D 5e
@@ -1948,6 +1996,12 @@ function setTool(toolName) {
   if (toolName === 'wall') viewport.classList.add('tool-wall');
   if (toolName === 'ping') viewport.classList.add('tool-ping');
   if (toolName === 'inpaint') viewport.classList.add('tool-inpaint');
+  if (toolName === 'draw' || toolName === 'fx') viewport.classList.add('tool-ruler');
+
+  const drawSub = document.getElementById('draw-subtoolbar');
+  const fxSub = document.getElementById('fx-subtoolbar');
+  if (drawSub) drawSub.classList.toggle('hidden', toolName !== 'draw');
+  if (fxSub) fxSub.classList.toggle('hidden', toolName !== 'fx');
 
   // Подсказка в HUD
   if (toolName === 'cover' || toolName === 'weapon') {
@@ -1957,6 +2011,10 @@ function setTool(toolName) {
     } else {
       toolHintText.textContent = `🏹 ${w.name}: Тяните от героя (зеленый: ${w.normalRange} ft, желтый: с помехой ${w.longRange} ft, красный: отмена)`;
     }
+  } else if (toolName === 'draw') {
+    toolHintText.textContent = '✏️ Выберите фигуру (линия, круг, конус, куб, текст) и тяните по карте — движок рассчитает клетки и цели';
+  } else if (toolName === 'fx') {
+    toolHintText.textContent = '✨ Выберите тип эффекта и кликните на карту для запуска заклинания FX';
   } else if (toolName === 'inpaint') {
     toolHintText.textContent = '🖌️ Зажмите ЛКМ и тяните прямоугольник для достройки комнаты нейросетью / генератором';
   } else if (toolName === 'wall') {
@@ -2000,6 +2058,8 @@ window.addEventListener('keydown', (e) => {
   if (key === 'O') setTool('object');
   if (key === 'I') setTool('inpaint');
   if (key === 'P') setTool('ping');
+  if (key === 'D') setTool('draw');
+  if (key === 'F') setTool('fx');
   if (key === 'ESCAPE') {
     state.wallDrawing.isDrawing = false;
     state.inpaintSelection.active = false;
@@ -2186,6 +2246,10 @@ document.getElementById('btn-confirm-add-token').addEventListener('click', () =>
   const size = parseInt(document.getElementById('token-size-input').value, 10) || 1;
   const color = document.getElementById('token-color-input').value;
   const avatar = document.getElementById('token-avatar-input').value.trim();
+  const brightLight = parseInt(document.getElementById('token-bright-light-input')?.value, 10) || 0;
+  const dimLight = parseInt(document.getElementById('token-dim-light-input')?.value, 10) || 0;
+  const rawDv = parseInt(document.getElementById('token-darkvision-input')?.value, 10);
+  const darkvision = Number.isNaN(rawDv) ? 60 : rawDv;
 
   const worldCenter = screenToWorld(viewport.clientWidth / 2, viewport.clientHeight / 2);
   const snapCenter = snapToGridPoint(worldCenter.x, worldCenter.y);
@@ -2198,6 +2262,9 @@ document.getElementById('btn-confirm-add-token').addEventListener('click', () =>
     color,
     notes: `AC ${ac}`,
     avatar,
+    brightLight,
+    dimLight,
+    darkvision,
     speed: 30,
     remainingSpeed: 30,
     dex: 10,
@@ -2665,6 +2732,17 @@ document.getElementById('btn-save-map').addEventListener('click', () => {
     gridEnabled,
     snapToGrid
   });
+
+  const lightEnabledEl = document.getElementById('lighting-enabled-check');
+  if (lightEnabledEl) {
+    socket.emit('lighting_update', {
+      roomId: state.roomId || state.room || 'default',
+      enabled: lightEnabledEl.checked,
+      explorerMode: document.getElementById('lighting-explorer-check')?.checked !== false,
+      dmSeeAll: document.getElementById('lighting-dm-see-check')?.checked !== false,
+      globalDarkness: (parseInt(document.getElementById('lighting-darkness-slider')?.value, 10) || 85) / 100
+    });
+  }
 
   updateHud();
   modalMap.classList.remove('open');
@@ -3828,6 +3906,7 @@ function showTokenContextMenu(clientX, clientY, tokenId) {
 
   document.getElementById('ctx-token-name').textContent = token.name;
   document.getElementById('ctx-token-hp').textContent = `${token.hp} / ${token.maxHp || token.hp} HP`;
+  if (window.VttDrawFx) window.VttDrawFx.renderContextConditions(token);
 
   tokenCtxMenu.style.left = `${clientX + 5}px`;
   tokenCtxMenu.style.top = `${clientY + 5}px`;
@@ -4553,6 +4632,7 @@ function populateCharacterForm(data) {
 
   if (data.attacks !== undefined) document.getElementById('cs-attacks').value = data.attacks;
   if (data.notes !== undefined) document.getElementById('cs-notes').value = data.notes;
+  if (window.VttPanels) window.VttPanels.renderInteractiveAttacks();
 }
 
 function exportCharacterToJsonFile() {

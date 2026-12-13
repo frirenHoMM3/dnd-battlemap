@@ -5,6 +5,8 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { spawn } from 'child_process';
+import { SRD_COMPENDIUM } from './data/srd_compendium.js';
+import { RoomPersistence } from './lib/room_persistence.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -30,6 +32,7 @@ const mapsDir = path.join(__dirname, 'public', 'maps');
 if (!fs.existsSync(mapsDir)) {
   fs.mkdirSync(mapsDir, { recursive: true });
 }
+const roomPersistence = new RoomPersistence(path.join(__dirname, 'data', 'rooms'));
 
 // Раздача файлов сайта
 app.use(express.static(path.join(__dirname, 'public')));
@@ -828,6 +831,58 @@ function getInitialRoomState(roomId = 'default') {
       }
     ],
     viewMode: 'battlemap',
+    lighting: {
+      enabled: false,
+      globalDarkness: 0.85,
+      explorerMode: true,
+      dmSeeAll: true
+    },
+    drawings: [],
+    activeSceneId: 'scene-1',
+    scenes: [
+      {
+        id: 'scene-1',
+        name: 'Подземелье Древних',
+        map: {
+          url: '/presets/dungeon.svg',
+          title: 'Подземелье Древних',
+          gridSize: 50,
+          gridColor: 'rgba(255, 255, 255, 0.25)',
+          gridEnabled: true,
+          snapToGrid: true,
+          feetPerCell: 5
+        },
+        tokens: [],
+        walls: [],
+        objects: [],
+        drawings: [],
+        lighting: {
+          enabled: false,
+          globalDarkness: 0.85,
+          explorerMode: true,
+          dmSeeAll: true
+        }
+      }
+    ],
+    journal: [
+      {
+        id: 'handout-welcome',
+        title: 'Свиток приключенцев',
+        content: 'Добро пожаловать в таверну и подземелья! Мастер может создавать здесь заметки и раздавать их игрокам нажатием «Показать всем».',
+        imageUrl: '',
+        visibleToPlayers: true,
+        author: 'Мастер',
+        updatedAt: new Date().toISOString()
+      }
+    ],
+    jukebox: {
+      isPlaying: false,
+      trackId: 'dungeon',
+      trackTitle: '🏰 Подземелье',
+      customUrl: '',
+      volume: 0.45,
+      loop: true
+    },
     worldMap: {
       id: ('wm-' + roomId),
       url: '/maps/world_map_default.png',
@@ -915,13 +970,87 @@ function getInitialRoomState(roomId = 'default') {
   };
 }
 
+function normalizeRoomState(roomId, parsed) {
+  const base = getInitialRoomState(roomId);
+  const merged = {
+    ...base,
+    ...parsed,
+    id: roomId,
+    dmSocketId: null,
+    players: [],
+    map: { ...base.map, ...(parsed?.map || {}) },
+    lighting: { ...base.lighting, ...(parsed?.lighting || {}) },
+    drawings: Array.isArray(parsed?.drawings) ? parsed.drawings : [],
+    journal: Array.isArray(parsed?.journal) ? parsed.journal : base.journal,
+    jukebox: { ...base.jukebox, ...(parsed?.jukebox || {}) },
+    combat: { ...base.combat, ...(parsed?.combat || {}), isPaused: false, pendingPlacement: null },
+    worldMap: { ...base.worldMap, ...(parsed?.worldMap || {}) }
+  };
+  if (!Array.isArray(merged.scenes) || merged.scenes.length === 0) {
+    merged.scenes = [{
+      id: 'scene-1',
+      name: merged.map?.title || 'Сцена 1',
+      map: { ...merged.map },
+      tokens: [...(merged.tokens || [])],
+      walls: [...(merged.walls || [])],
+      objects: [...(merged.objects || [])],
+      drawings: [...(merged.drawings || [])],
+      lighting: { ...merged.lighting }
+    }];
+    merged.activeSceneId = 'scene-1';
+  }
+  return merged;
+}
+
+function syncActiveSceneSnapshot(room) {
+  if (!room || !Array.isArray(room.scenes) || room.scenes.length === 0) return;
+  const idx = room.scenes.findIndex((s) => s.id === room.activeSceneId);
+  if (idx === -1) return;
+  room.scenes[idx] = {
+    ...room.scenes[idx],
+    map: { ...(room.map || {}) },
+    tokens: JSON.parse(JSON.stringify(room.tokens || [])),
+    walls: JSON.parse(JSON.stringify(room.walls || [])),
+    objects: JSON.parse(JSON.stringify(room.objects || [])),
+    drawings: JSON.parse(JSON.stringify(room.drawings || [])),
+    lighting: { ...(room.lighting || {}) }
+  };
+}
+
 function getRoom(roomId = 'default') {
   const cleanId = String(roomId || 'default').trim().toLowerCase();
   if (!rooms.has(cleanId)) {
-    rooms.set(cleanId, getInitialRoomState(cleanId));
+    const initial = getInitialRoomState(cleanId);
+    syncActiveSceneSnapshot(initial);
+    rooms.set(cleanId, initial);
   }
   return rooms.get(cleanId);
 }
+
+function saveRoom(roomId) {
+  const cleanId = String(roomId || 'default').trim().toLowerCase();
+  const room = rooms.get(cleanId);
+  if (room) {
+    syncActiveSceneSnapshot(room);
+    roomPersistence.scheduleSave(cleanId, (id) => rooms.get(id));
+  }
+}
+
+// Загружаем сохранённые на диск комнаты при старте сервера
+const loadedRoomsCount = roomPersistence.loadAllIntoMap(rooms, normalizeRoomState);
+if (loadedRoomsCount > 0) {
+  console.log(`[Persistence] Восстановлено комнат с диска: ${loadedRoomsCount}`);
+}
+
+// API Компендиума D&D 5e SRD
+app.get('/api/compendium', (req, res) => {
+  res.json({ ok: true, compendium: SRD_COMPENDIUM });
+});
+
+// Список сохранённых комнат
+app.get('/api/rooms/saved', (req, res) => {
+  res.json({ ok: true, rooms: Array.from(rooms.keys()) });
+});
 
 // HTTP API быстрой проверки статуса комнаты (работает моментально даже до подключения WebSocket)
 app.get('/api/check-room', (req, res) => {
@@ -1306,6 +1435,7 @@ io.on('connection', (socket) => {
 
       io.in(targetRoomId).emit('token_moved', { id, x, y });
       io.in(targetRoomId).emit('combat_updated', room.combat);
+      saveRoom(targetRoomId);
       return;
     }
 
@@ -1316,6 +1446,7 @@ io.on('connection', (socket) => {
       token.x = x;
       token.y = y;
       socket.to(targetRoomId).emit('token_moved', { id, x, y });
+      saveRoom(targetRoomId);
       return;
     }
 
@@ -1336,6 +1467,7 @@ io.on('connection', (socket) => {
     token.x = x;
     token.y = y;
     socket.to(targetRoomId).emit('token_moved', { id, x, y });
+    saveRoom(targetRoomId);
   });
 
   // Трансляция пунктирного маршрута перемещения (ДМ видит всех, игроки — только своих)
@@ -1625,10 +1757,16 @@ io.on('connection', (socket) => {
       speed: spd,
       remainingSpeed: spd,
       dex: parseInt(tokenData.dex, 10) || 10,
-      isPlayerToken: !!tokenData.isPlayerToken
+      isPlayerToken: !!tokenData.isPlayerToken,
+      conditions: Array.isArray(tokenData.conditions) ? tokenData.conditions : [],
+      brightLight: parseInt(tokenData.brightLight, 10) || 0,
+      dimLight: parseInt(tokenData.dimLight, 10) || 0,
+      darkvision: tokenData.darkvision !== undefined ? (parseInt(tokenData.darkvision, 10) || 0) : 60,
+      hasSight: tokenData.hasSight !== false
     };
     room.tokens.push(newToken);
     io.in(currentRoom).emit('token_created', newToken);
+    saveRoom(currentRoom);
   });
 
   // Обновление параметров токена
@@ -1649,6 +1787,7 @@ io.on('connection', (socket) => {
           io.in(currentRoom).emit('combat_updated', room.combat);
         }
       }
+      saveRoom(currentRoom);
     }
   });
 
@@ -1670,6 +1809,7 @@ io.on('connection', (socket) => {
         io.in(currentRoom).emit('combat_updated', room.combat);
       }
     }
+    saveRoom(currentRoom);
   });
 
   // ---------------- Стены (Walls) ----------------
@@ -1686,6 +1826,7 @@ io.on('connection', (socket) => {
     if (!room.walls) room.walls = [];
     room.walls.push(newWall);
     io.in(currentRoom).emit('wall_created', newWall);
+    saveRoom(currentRoom);
   });
 
   socket.on('wall_delete', (wallId) => {
@@ -1694,12 +1835,14 @@ io.on('connection', (socket) => {
       room.walls = room.walls.filter((w) => w.id !== wallId);
     }
     io.in(currentRoom).emit('wall_deleted', wallId);
+    saveRoom(currentRoom);
   });
 
   socket.on('walls_clear', () => {
     const room = getRoom(currentRoom);
     room.walls = [];
     io.in(currentRoom).emit('walls_cleared');
+    saveRoom(currentRoom);
   });
 
   // ---------------- Мебель и объекты (Objects / Furniture) ----------------
@@ -1729,6 +1872,7 @@ io.on('connection', (socket) => {
     if (!room.objects) room.objects = [];
     room.objects.push(newObj);
     io.in(currentRoom).emit('object_created', newObj);
+    saveRoom(currentRoom);
   });
 
   socket.on('object_move', ({ id, x, y, col, row }) => {
@@ -1742,6 +1886,7 @@ io.on('connection', (socket) => {
       obj.x = obj.col * gs;
       obj.y = obj.row * gs;
       socket.to(currentRoom).emit('object_moved', { id, x: obj.x, y: obj.y, col: obj.col, row: obj.row });
+      saveRoom(currentRoom);
     }
   });
 
@@ -1756,6 +1901,7 @@ io.on('connection', (socket) => {
       if (objData.hCells !== undefined) updated.height = objData.hCells * gs;
       room.objects[idx] = updated;
       io.in(currentRoom).emit('object_updated', room.objects[idx]);
+      saveRoom(currentRoom);
     }
   });
 
@@ -1765,12 +1911,14 @@ io.on('connection', (socket) => {
       room.objects = room.objects.filter((o) => o.id !== id);
     }
     io.in(currentRoom).emit('object_deleted', id);
+    saveRoom(currentRoom);
   });
 
   socket.on('objects_clear', () => {
     const room = getRoom(currentRoom);
     room.objects = [];
     io.in(currentRoom).emit('objects_cleared');
+    saveRoom(currentRoom);
   });
 
   // ---------------- Карта и Сетка ----------------
@@ -1809,6 +1957,7 @@ io.on('connection', (socket) => {
 
     io.in(currentRoom).emit('map_updated', room.map);
     io.in(currentRoom).emit('init_state', room);
+    saveRoom(currentRoom);
   });
 
   // Лазерная указка / пинг по карте
@@ -1816,20 +1965,33 @@ io.on('connection', (socket) => {
     socket.to(currentRoom).emit('ping_received', { x, y, color: color || '#f59e0b' });
   });
 
-  // Бросок дайсов
-  socket.on('dice_roll', ({ sides = 20, count = 1, modifier = 0, author = 'Игрок', notes = '' }) => {
+  // Бросок дайсов (поддерживает и count/sides/modifier, и текстовую формулу вида 2d6+3)
+  socket.on('dice_roll', ({ sides = 20, count = 1, modifier = 0, formula: rawFormula = '', author = 'Игрок', notes = '' }) => {
+    let useCount = parseInt(count, 10) || 1;
+    let useSides = parseInt(sides, 10) || 20;
+    let useMod = parseInt(modifier, 10) || 0;
+
+    if (rawFormula) {
+      const m = String(rawFormula).replace(/\s+/g, '').match(/^(\d*)d(\d+)([+-]\d+)?$/i);
+      if (m) {
+        useCount = Math.max(1, Math.min(50, parseInt(m[1], 10) || 1));
+        useSides = Math.max(2, Math.min(1000, parseInt(m[2], 10) || 20));
+        useMod = m[3] ? parseInt(m[3], 10) : 0;
+      }
+    }
+
     const rolls = [];
     let sum = 0;
-    for (let i = 0; i < count; i++) {
-      const roll = Math.floor(Math.random() * sides) + 1;
+    for (let i = 0; i < useCount; i++) {
+      const roll = Math.floor(Math.random() * useSides) + 1;
       rolls.push(roll);
       sum += roll;
     }
-    const total = sum + modifier;
+    const total = sum + useMod;
 
-    const modSign = modifier > 0 ? ` + ${modifier}` : modifier < 0 ? ` - ${Math.abs(modifier)}` : '';
-    const rollDetail = count > 1 ? ` (${rolls.join(' + ')})${modSign}` : modifier !== 0 ? `${modSign}` : '';
-    const formula = `${count}d${sides}${rollDetail}`;
+    const modSign = useMod > 0 ? ` + ${useMod}` : useMod < 0 ? ` - ${Math.abs(useMod)}` : '';
+    const rollDetail = useCount > 1 ? ` (${rolls.join(' + ')})${modSign}` : useMod !== 0 ? `${modSign}` : '';
+    const formula = `${useCount}d${useSides}${rollDetail}`;
 
     const noteText = notes ? ` [${notes}]` : '';
 
@@ -1837,8 +1999,8 @@ io.on('connection', (socket) => {
       id: `roll-${Date.now()}`,
       author,
       text: `🎲 Бросок ${formula}: **${total}**${noteText}`,
-      isCritical: sides === 20 && rolls.includes(20),
-      isFumble: sides === 20 && rolls.includes(1),
+      isCritical: useSides === 20 && rolls.includes(20),
+      isFumble: useSides === 20 && rolls.includes(1),
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
 
@@ -1847,6 +2009,7 @@ io.on('connection', (socket) => {
     if (room.messages.length > 100) room.messages.shift();
 
     io.in(currentRoom).emit('dice_rolled', message);
+    saveRoom(currentRoom);
   });
 
   // Сообщение в чат
@@ -1862,6 +2025,7 @@ io.on('connection', (socket) => {
     room.messages.push(message);
     if (room.messages.length > 100) room.messages.shift();
     io.in(currentRoom).emit('chat_received', message);
+    saveRoom(currentRoom);
   });
 
   // ==========================================
@@ -1908,6 +2072,7 @@ io.on('connection', (socket) => {
       io.in(targetRoomId).emit('chat_received', sysMsg);
 
       io.in(targetRoomId).emit('world_map_updated', room.worldMap);
+      saveRoom(targetRoomId);
       if (typeof callback === 'function') {
         callback({ ok: true, worldMap: room.worldMap });
       }
@@ -1950,6 +2115,7 @@ io.on('connection', (socket) => {
 
     io.in(targetRoomId).emit('world_map_updated', room.worldMap);
     io.in(targetRoomId).emit('world_map_layer_saved', { layerType, regions: safeRegions });
+    saveRoom(targetRoomId);
 
     if (typeof callback === 'function') {
       callback({ ok: true, layerType, count: safeRegions.length });
@@ -1993,6 +2159,7 @@ io.on('connection', (socket) => {
 
     io.in(targetRoomId).emit('world_map_poi_created', newPoi);
     io.in(targetRoomId).emit('world_map_updated', room.worldMap);
+    saveRoom(targetRoomId);
 
     if (typeof callback === 'function') {
       callback({ ok: true, poi: newPoi });
@@ -2178,10 +2345,251 @@ io.on('connection', (socket) => {
 
     io.in(targetRoomId).emit('view_mode_changed', { mode: nextMode, roomId: targetRoomId });
     io.in(targetRoomId).emit('room_state_updated', { viewMode: nextMode });
+    saveRoom(targetRoomId);
 
     if (typeof callback === 'function') {
       callback({ ok: true, mode: nextMode });
     }
+  });
+
+  // ==========================================
+  // ДИНАМИЧЕСКОЕ ОСВЕЩЕНИЕ, РИСОВАНИЕ, FX, СЦЕНЫ, ЖУРНАЛ И МУЗЫКА
+  // ==========================================
+
+  // 8. Динамическое освещение и зрение
+  socket.on('lighting_update', (data = {}) => {
+    const targetRoomId = (data.roomId || currentRoom || 'default').trim().toLowerCase();
+    const room = getRoom(targetRoomId);
+    if (!room.lighting) {
+      room.lighting = { enabled: false, globalDarkness: 0.85, explorerMode: true, dmSeeAll: true };
+    }
+    if (data.enabled !== undefined) room.lighting.enabled = !!data.enabled;
+    if (data.globalDarkness !== undefined) room.lighting.globalDarkness = Math.max(0.1, Math.min(0.98, Number(data.globalDarkness) || 0.85));
+    if (data.explorerMode !== undefined) room.lighting.explorerMode = !!data.explorerMode;
+    if (data.dmSeeAll !== undefined) room.lighting.dmSeeAll = !!data.dmSeeAll;
+
+    io.in(targetRoomId).emit('lighting_updated', room.lighting);
+    saveRoom(targetRoomId);
+  });
+
+  // 9. Рисование, AoE фигуры и текстовые заметки на карте
+  socket.on('drawing_create', (drawingData = {}) => {
+    const targetRoomId = (drawingData.roomId || currentRoom || 'default').trim().toLowerCase();
+    const room = getRoom(targetRoomId);
+    if (!Array.isArray(room.drawings)) room.drawings = [];
+    const newDrawing = {
+      ...drawingData,
+      id: drawingData.id || `draw-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      author: drawingData.author || currentName || 'Игрок'
+    };
+    room.drawings.push(newDrawing);
+    if (room.drawings.length > 250) room.drawings.shift();
+    io.in(targetRoomId).emit('drawing_created', newDrawing);
+    saveRoom(targetRoomId);
+  });
+
+  socket.on('drawing_delete', ({ id, roomId } = {}) => {
+    const targetRoomId = (roomId || currentRoom || 'default').trim().toLowerCase();
+    const room = getRoom(targetRoomId);
+    if (Array.isArray(room.drawings)) {
+      room.drawings = room.drawings.filter((d) => d.id !== id);
+    }
+    io.in(targetRoomId).emit('drawing_deleted', { id });
+    saveRoom(targetRoomId);
+  });
+
+  socket.on('drawings_clear', ({ roomId } = {}) => {
+    const targetRoomId = (roomId || currentRoom || 'default').trim().toLowerCase();
+    const room = getRoom(targetRoomId);
+    room.drawings = [];
+    io.in(targetRoomId).emit('drawings_cleared');
+    saveRoom(targetRoomId);
+  });
+
+  // 10. FX Эффекты заклинаний (частицы на карте)
+  socket.on('fx_trigger', (fxData = {}) => {
+    const targetRoomId = (fxData.roomId || currentRoom || 'default').trim().toLowerCase();
+    io.in(targetRoomId).emit('fx_triggered', {
+      type: fxData.type || 'fire',
+      x: Number(fxData.x) || 0,
+      y: Number(fxData.y) || 0,
+      color: fxData.color || '#f97316',
+      author: fxData.author || currentName || 'Игрок'
+    });
+  });
+
+  // 11. Менеджер сцен / страниц (Page Toolbar)
+  socket.on('scene_create', ({ roomId, name, mapUrl, title, gridSize, cloneCurrent } = {}, callback) => {
+    const targetRoomId = (roomId || currentRoom || 'default').trim().toLowerCase();
+    const room = getRoom(targetRoomId);
+    syncActiveSceneSnapshot(room);
+
+    const newId = `scene-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const sceneName = String(name || `Сцена ${(room.scenes?.length || 1) + 1}`).trim();
+    const gs = parseInt(gridSize, 10) || room.map?.gridSize || 50;
+
+    const newScene = cloneCurrent ? {
+      id: newId,
+      name: sceneName,
+      map: { ...(room.map || {}), title: sceneName },
+      tokens: JSON.parse(JSON.stringify(room.tokens || [])),
+      walls: JSON.parse(JSON.stringify(room.walls || [])),
+      objects: JSON.parse(JSON.stringify(room.objects || [])),
+      drawings: JSON.parse(JSON.stringify(room.drawings || [])),
+      lighting: { ...(room.lighting || {}) }
+    } : {
+      id: newId,
+      name: sceneName,
+      map: {
+        url: mapUrl || '/presets/dungeon.svg',
+        title: title || sceneName,
+        gridSize: gs,
+        gridColor: room.map?.gridColor || 'rgba(255, 255, 255, 0.25)',
+        gridEnabled: true,
+        snapToGrid: true,
+        feetPerCell: 5
+      },
+      tokens: (room.tokens || []).filter((t) => t.isPlayerToken).map((t) => ({ ...t })),
+      walls: [],
+      objects: [],
+      drawings: [],
+      lighting: { enabled: false, globalDarkness: 0.85, explorerMode: true, dmSeeAll: true }
+    };
+
+    if (!Array.isArray(room.scenes)) room.scenes = [];
+    room.scenes.push(newScene);
+    io.in(targetRoomId).emit('scene_list_updated', { scenes: room.scenes, activeSceneId: room.activeSceneId });
+    saveRoom(targetRoomId);
+    if (typeof callback === 'function') callback({ ok: true, scene: newScene, scenes: room.scenes });
+  });
+
+  socket.on('scene_switch', ({ roomId, sceneId } = {}, callback) => {
+    const targetRoomId = (roomId || currentRoom || 'default').trim().toLowerCase();
+    const room = getRoom(targetRoomId);
+    if (!Array.isArray(room.scenes)) return;
+    const target = room.scenes.find((s) => s.id === sceneId);
+    if (!target) {
+      if (typeof callback === 'function') callback({ ok: false, error: 'Сцена не найдена' });
+      return;
+    }
+
+    syncActiveSceneSnapshot(room);
+    room.activeSceneId = target.id;
+    room.map = { ...(target.map || room.map) };
+    room.tokens = JSON.parse(JSON.stringify(target.tokens || []));
+    room.walls = JSON.parse(JSON.stringify(target.walls || []));
+    room.objects = JSON.parse(JSON.stringify(target.objects || []));
+    room.drawings = JSON.parse(JSON.stringify(target.drawings || []));
+    room.lighting = { ...(target.lighting || { enabled: false, globalDarkness: 0.85, explorerMode: true, dmSeeAll: true }) };
+
+    const sysMsg = {
+      id: `msg-${Date.now()}`,
+      author: 'Сцена',
+      text: `📑 Переключена сцена: **${target.name}**.`,
+      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      isSystem: true
+    };
+    room.messages.push(sysMsg);
+    if (room.messages.length > 100) room.messages.shift();
+
+    io.in(targetRoomId).emit('chat_received', sysMsg);
+    io.in(targetRoomId).emit('scene_switched', { activeSceneId: room.activeSceneId, scenes: room.scenes });
+    io.in(targetRoomId).emit('init_state', room);
+    saveRoom(targetRoomId);
+    if (typeof callback === 'function') callback({ ok: true, activeSceneId: room.activeSceneId });
+  });
+
+  socket.on('scene_rename', ({ roomId, sceneId, name } = {}) => {
+    const targetRoomId = (roomId || currentRoom || 'default').trim().toLowerCase();
+    const room = getRoom(targetRoomId);
+    const target = (room.scenes || []).find((s) => s.id === sceneId);
+    if (target && name && String(name).trim()) {
+      target.name = String(name).trim();
+      if (room.activeSceneId === sceneId && room.map) {
+        room.map.title = target.name;
+      }
+      io.in(targetRoomId).emit('scene_list_updated', { scenes: room.scenes, activeSceneId: room.activeSceneId });
+      saveRoom(targetRoomId);
+    }
+  });
+
+  socket.on('scene_delete', ({ roomId, sceneId } = {}) => {
+    const targetRoomId = (roomId || currentRoom || 'default').trim().toLowerCase();
+    const room = getRoom(targetRoomId);
+    if (!Array.isArray(room.scenes) || room.scenes.length <= 1) return;
+    if (room.activeSceneId === sceneId) return;
+    room.scenes = room.scenes.filter((s) => s.id !== sceneId);
+    io.in(targetRoomId).emit('scene_list_updated', { scenes: room.scenes, activeSceneId: room.activeSceneId });
+    saveRoom(targetRoomId);
+  });
+
+  // 12. Журнал и Раздаточные материалы (Journal & Handouts)
+  socket.on('journal_save', (entry = {}, callback) => {
+    const targetRoomId = (entry.roomId || currentRoom || 'default').trim().toLowerCase();
+    const room = getRoom(targetRoomId);
+    if (!Array.isArray(room.journal)) room.journal = [];
+
+    const existingIdx = entry.id ? room.journal.findIndex((j) => j.id === entry.id) : -1;
+    const item = {
+      id: existingIdx !== -1 ? entry.id : `handout-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      title: String(entry.title || 'Без названия').trim(),
+      content: String(entry.content || '').trim(),
+      imageUrl: String(entry.imageUrl || '').trim(),
+      visibleToPlayers: !!entry.visibleToPlayers,
+      author: entry.author || currentName || 'Мастер',
+      updatedAt: new Date().toISOString()
+    };
+
+    if (existingIdx !== -1) {
+      room.journal[existingIdx] = item;
+    } else {
+      room.journal.unshift(item);
+    }
+
+    io.in(targetRoomId).emit('journal_updated', room.journal);
+    saveRoom(targetRoomId);
+    if (typeof callback === 'function') callback({ ok: true, entry: item });
+  });
+
+  socket.on('journal_delete', ({ roomId, id } = {}) => {
+    const targetRoomId = (roomId || currentRoom || 'default').trim().toLowerCase();
+    const room = getRoom(targetRoomId);
+    if (Array.isArray(room.journal)) {
+      room.journal = room.journal.filter((j) => j.id !== id);
+    }
+    io.in(targetRoomId).emit('journal_updated', room.journal || []);
+    saveRoom(targetRoomId);
+  });
+
+  socket.on('journal_show_handout', ({ roomId, id } = {}) => {
+    const targetRoomId = (roomId || currentRoom || 'default').trim().toLowerCase();
+    const room = getRoom(targetRoomId);
+    const entry = (room.journal || []).find((j) => j.id === id);
+    if (!entry) return;
+    if (!entry.visibleToPlayers) {
+      entry.visibleToPlayers = true;
+      io.in(targetRoomId).emit('journal_updated', room.journal);
+    }
+    io.in(targetRoomId).emit('journal_handout_shown', entry);
+    saveRoom(targetRoomId);
+  });
+
+  // 13. Музыкальный проигрыватель (Jukebox Sync)
+  socket.on('jukebox_update', (data = {}) => {
+    const targetRoomId = (data.roomId || currentRoom || 'default').trim().toLowerCase();
+    const room = getRoom(targetRoomId);
+    if (!room.jukebox) {
+      room.jukebox = { isPlaying: false, trackId: 'dungeon', trackTitle: '🏰 Подземелье', customUrl: '', volume: 0.45, loop: true };
+    }
+    if (data.isPlaying !== undefined) room.jukebox.isPlaying = !!data.isPlaying;
+    if (data.trackId !== undefined) room.jukebox.trackId = String(data.trackId || 'dungeon');
+    if (data.trackTitle !== undefined) room.jukebox.trackTitle = String(data.trackTitle || '');
+    if (data.customUrl !== undefined) room.jukebox.customUrl = String(data.customUrl || '').trim();
+    if (data.volume !== undefined) room.jukebox.volume = Math.max(0, Math.min(1, Number(data.volume)));
+    if (data.loop !== undefined) room.jukebox.loop = !!data.loop;
+
+    io.in(targetRoomId).emit('jukebox_updated', room.jukebox);
+    saveRoom(targetRoomId);
   });
 
   // Отключение игрока / Мастера

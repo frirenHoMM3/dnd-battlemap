@@ -151,6 +151,7 @@ vite.config.ts.timestamp-*
 # Project backups and user uploads
 backups/
 public/uploads/
+data/rooms/
 public/maps/world_map_*.png
 public/maps/world_map_*.svg
 !public/maps/world_map_default.png

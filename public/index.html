@@ -17,8 +17,10 @@
       <img id="map-image" src="" alt="Battle Map" draggable="false">
       <canvas id="grid-canvas"></canvas>
       <canvas id="walls-canvas"></canvas>
+      <canvas id="drawings-canvas"></canvas>
       <div id="objects-layer"></div>
       <div id="tokens-layer"></div>
+      <canvas id="lighting-canvas"></canvas>
       <canvas id="effects-canvas"></canvas>
     </div>
 
@@ -126,6 +128,44 @@
       <span class="label">Пинг</span>
       <span class="hotkey">P</span>
     </button>
+    <div class="tool-flyout-wrap" id="draw-tool-wrap">
+      <button class="tool-btn" data-tool="draw" id="btn-tool-draw" title="Рисование и расчёт AoE фигур (Горячая клавиша: D)">
+        <span class="icon">✏️</span>
+        <span class="label">Фигуры / AoE</span>
+        <span class="hotkey">D</span>
+      </button>
+      <div class="tool-subbar hidden" id="draw-subtoolbar">
+        <div class="subbar-row">
+          <button type="button" class="subbar-btn active" data-draw-mode="freehand" title="Свободное рисование">✏️</button>
+          <button type="button" class="subbar-btn" data-draw-mode="line" title="Линия (расчёт длины)">📏</button>
+          <button type="button" class="subbar-btn" data-draw-mode="circle" title="Сфера / Круг (радиус, площадь, клетки)">⭕</button>
+          <button type="button" class="subbar-btn" data-draw-mode="cone" title="Конус 53° D&D 5e (клетки и цели)">📐</button>
+          <button type="button" class="subbar-btn" data-draw-mode="cube" title="Куб / Квадрат (клетки и цели)">⬜</button>
+          <button type="button" class="subbar-btn" data-draw-mode="text" title="Текст на карте">🔤</button>
+          <input type="color" id="draw-color-picker" value="#ef4444" title="Цвет фигуры">
+          <button type="button" class="subbar-btn danger" id="btn-draw-clear" title="Очистить все рисунки">🧹</button>
+        </div>
+        <div class="subbar-readout" id="draw-geometry-readout">Выберите фигуру и тяните по карте</div>
+      </div>
+    </div>
+    <div class="tool-flyout-wrap" id="fx-tool-wrap">
+      <button class="tool-btn" data-tool="fx" id="btn-tool-fx" title="Визуальные эффекты заклинаний FX (Горячая клавиша: F)">
+        <span class="icon">✨</span>
+        <span class="label">Эффекты FX</span>
+        <span class="hotkey">F</span>
+      </button>
+      <div class="tool-subbar hidden" id="fx-subtoolbar">
+        <div class="subbar-row">
+          <button type="button" class="subbar-btn active" data-fx-type="fire" title="Взрыв огня">🔥</button>
+          <button type="button" class="subbar-btn" data-fx-type="ice" title="Ледяная вспышка">❄️</button>
+          <button type="button" class="subbar-btn" data-fx-type="lightning" title="Молния">⚡</button>
+          <button type="button" class="subbar-btn" data-fx-type="heal" title="Исцеление">💚</button>
+          <button type="button" class="subbar-btn" data-fx-type="necrotic" title="Тьма / Некротика">💜</button>
+          <button type="button" class="subbar-btn" data-fx-type="arcane" title="Аркана / Телепорт">✨</button>
+        </div>
+        <div class="subbar-readout">Кликните на карту для эффекта</div>
+      </div>
+    </div>
   </div>
 
   <!-- Холст Глобальной Карты Мира (World Map Layer System) -->
@@ -365,6 +405,14 @@
 
     <!-- Быстрые действия -->
     <div class="action-group">
+      <button class="action-btn dm-only" id="btn-scenes-drawer" title="Менеджер сцен и карт (Страницы)">
+        <span class="icon">📑</span>
+        <span>Сцены</span>
+      </button>
+      <button class="action-btn dm-only" id="btn-lighting-toggle" title="Вкл / Выкл динамическое освещение и зрение">
+        <span class="icon">🔦</span>
+        <span id="lighting-toggle-label">Свет: ВЫКЛ</span>
+      </button>
       <button class="action-btn highlight-btn" id="btn-open-char-sheet" title="Открыть лист персонажа (сохранить или редактировать)">
         <span class="icon">📜</span>
         <span>Персонаж</span>
@@ -391,6 +439,19 @@
       </button>
     </div>
   </header>
+
+  <!-- Выдвижная панель Сцен / Страниц в стиле Roll20 Page Toolbar -->
+  <div id="scenes-drawer" class="scenes-drawer hidden">
+    <div class="scenes-drawer-header">
+      <div class="scenes-drawer-title">📑 Сцены и карты комнаты</div>
+      <div class="scenes-drawer-actions">
+        <button type="button" class="btn-primary-sm dm-only" id="btn-scene-new">+ Новая сцена</button>
+        <button type="button" class="btn-secondary-sm dm-only" id="btn-scene-clone">🧬 Дублировать</button>
+        <button type="button" class="modal-close" id="btn-scenes-close">✕</button>
+      </div>
+    </div>
+    <div class="scenes-list" id="scenes-list"></div>
+  </div>
 
   <!-- Панель Инициативы и Боя D&D 5e (Combat & Initiative Tracker) -->
   <div id="combat-tracker-bar" class="combat-bar">
@@ -473,10 +534,13 @@
   <!-- Правая боковая панель -->
   <aside id="sidebar">
     <div class="sidebar-tabs">
-      <button class="tab-btn active" data-tab="dice" title="Броски кубиков">🎲 Дайсы</button>
-      <button class="tab-btn" data-tab="chat" title="Игровой чат и боевой лог">💬 Чат</button>
-      <button class="tab-btn" data-tab="obstacles" title="Управление стенами и мебелью">🏰 Преграды</button>
-      <button class="tab-btn" data-tab="tokens" title="Список существ на столе">👥 Токены</button>
+      <button class="tab-btn active" data-tab="dice" title="Броски кубиков">🎲<span>Дайсы</span></button>
+      <button class="tab-btn" data-tab="chat" title="Игровой чат и боевой лог">💬<span>Чат</span></button>
+      <button class="tab-btn" data-tab="obstacles" title="Управление стенами и мебелью">🏰<span>Стены</span></button>
+      <button class="tab-btn" data-tab="tokens" title="Список существ на столе">👥<span>Токены</span></button>
+      <button class="tab-btn" data-tab="journal" title="Журнал и раздаточные материалы">📓<span>Журнал</span></button>
+      <button class="tab-btn" data-tab="compendium" title="Справочник D&D 5e SRD">📖<span>База</span></button>
+      <button class="tab-btn" data-tab="jukebox" title="Музыка и звуки стола">🎵<span>Музыка</span></button>
     </div>
 
     <!-- Вкладка: Кубики -->
@@ -615,6 +679,82 @@
         <div id="tokens-roster-list" class="tokens-roster-list"></div>
       </div>
     </div>
+
+    <!-- Вкладка: Журнал и Раздаточные материалы -->
+    <div class="tab-content" id="tab-journal">
+      <div class="panel-section">
+        <div class="section-title">
+          <span>📓 Журнал и заметки</span>
+          <button id="btn-journal-new" class="btn-primary-sm dm-only">+ Заметка</button>
+        </div>
+        <div id="journal-list" class="journal-list"></div>
+      </div>
+      <div class="panel-section hidden dm-only" id="journal-editor-card">
+        <div class="section-title">
+          <span id="journal-editor-heading">Новая заметка</span>
+          <button type="button" id="btn-journal-cancel" class="btn-link">Отмена</button>
+        </div>
+        <input type="hidden" id="journal-edit-id">
+        <div class="form-group">
+          <label>Заголовок:</label>
+          <input type="text" id="journal-title-input" placeholder="Например: Письмо бургомистра">
+        </div>
+        <div class="form-group">
+          <label>Текст раздаточного материала:</label>
+          <textarea id="journal-content-input" rows="4" placeholder="Текст записки, слуха или квеста..."></textarea>
+        </div>
+        <div class="form-group">
+          <label>URL картинки (опционально):</label>
+          <input type="text" id="journal-img-input" placeholder="https://...">
+        </div>
+        <label class="checkbox-label">
+          <input type="checkbox" id="journal-visible-check" checked>
+          Видно игрокам в их журнале
+        </label>
+        <button type="button" id="btn-journal-save" class="btn-primary-sm">💾 Сохранить заметку</button>
+      </div>
+    </div>
+
+    <!-- Вкладка: Компендиум SRD 5e -->
+    <div class="tab-content" id="tab-compendium">
+      <div class="panel-section">
+        <div class="section-title">📖 Компендиум D&D 5e SRD</div>
+        <input type="text" id="compendium-search" placeholder="Поиск монстра, заклинания или предмета..." autocomplete="off">
+        <div class="compendium-filters">
+          <button type="button" class="comp-filter-btn active" data-cat="monsters">👾 Монстры</button>
+          <button type="button" class="comp-filter-btn" data-cat="spells">✨ Заклинания</button>
+          <button type="button" class="comp-filter-btn" data-cat="items">🎒 Предметы</button>
+        </div>
+      </div>
+      <div id="compendium-list" class="compendium-list"></div>
+    </div>
+
+    <!-- Вкладка: Музыкальный проигрыватель (Jukebox) -->
+    <div class="tab-content" id="tab-jukebox">
+      <div class="panel-section">
+        <div class="section-title">
+          <span>🎵 Музыка и атмосфера</span>
+          <span id="jukebox-status-badge" class="badge-count">Пауза</span>
+        </div>
+        <p class="section-desc">Встроенный синтезатор атмосферы (работает без внешних файлов) или собственный MP3/OGG URL.</p>
+        <div id="jukebox-tracks-list" class="jukebox-tracks-list"></div>
+        <div class="form-group dm-only" style="margin-top:6px;">
+          <label>Своя ссылка на аудио (.mp3 / .ogg):</label>
+          <div style="display:flex; gap:6px;">
+            <input type="text" id="jukebox-custom-url" placeholder="https://.../track.mp3">
+            <button type="button" id="btn-jukebox-play-url" class="btn-primary-sm">▶</button>
+          </div>
+        </div>
+        <div class="control-row" style="margin-top:6px;">
+          <label>Громкость (локально):</label>
+          <input type="range" id="jukebox-local-volume" min="0" max="100" value="45" style="width:120px;">
+        </div>
+        <div class="button-row" style="margin-top:6px;">
+          <button type="button" id="btn-jukebox-stop" class="btn-secondary-sm dm-only">⏹ Стоп для всех</button>
+          <button type="button" id="btn-jukebox-mute" class="btn-secondary-sm">🔇 Заглушить у себя</button>
+        </div>
+      </div>
+    </div>
   </aside>
 
   <!-- Модальное окно: Добавление токена -->
@@ -671,6 +811,21 @@
           <div class="form-group flex-2">
             <label>URL картинки токена (или пусто):</label>
             <input type="text" id="token-avatar-input" placeholder="https://...">
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label>Яркий свет (ft):</label>
+            <input type="number" id="token-bright-light-input" value="0" min="0" max="120" step="5">
+          </div>
+          <div class="form-group">
+            <label>Тусклый свет (ft):</label>
+            <input type="number" id="token-dim-light-input" value="0" min="0" max="120" step="5">
+          </div>
+          <div class="form-group">
+            <label>Тёмное зрение (ft):</label>
+            <input type="number" id="token-darkvision-input" value="60" min="0" max="120" step="10">
           </div>
         </div>
       </div>
@@ -862,6 +1017,31 @@
             Физическая коллизия стен (нельзя проходить сквозь стены)
           </label>
         </div>
+
+        <hr class="modal-divider">
+
+        <h4>🔦 Динамическое освещение и зрение</h4>
+        <div class="form-row checkboxes">
+          <label class="checkbox-label">
+            <input type="checkbox" id="lighting-enabled-check">
+            Включить динамическое освещение (стены отбрасывают тени)
+          </label>
+          <label class="checkbox-label">
+            <input type="checkbox" id="lighting-explorer-check" checked>
+            Память исследованных комнат (Explorer Mode)
+          </label>
+          <label class="checkbox-label">
+            <input type="checkbox" id="lighting-dm-see-check" checked>
+            Мастер видит сквозь темноту (полупрозрачная мгла)
+          </label>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Плотность темноты:</label>
+            <input type="range" id="lighting-darkness-slider" min="30" max="95" value="85">
+            <span id="lighting-darkness-val">85%</span>
+          </div>
+        </div>
       </div>
       <div class="modal-footer">
         <button class="btn-secondary" data-close="modal-map">Отмена</button>
@@ -881,6 +1061,20 @@
       <button class="btn-hp-add" id="ctx-hp-add">+5</button>
     </div>
     <div class="context-item highlight" id="ctx-target-from-here">⚔️ Атаковать выбранным оружием</div>
+    <div class="context-sub-section">
+      <div class="context-sub-title">🔦 Свет токена:</div>
+      <select id="ctx-token-light-select" class="context-select">
+        <option value="0:0">🌑 Без источника света</option>
+        <option value="5:10">🕯️ Свеча (5 / 10 ft)</option>
+        <option value="20:40">🔥 Факел (20 / 40 ft)</option>
+        <option value="30:60">🏮 Фонарь (30 / 60 ft)</option>
+        <option value="60:120">☀️ Маячок / Дневной свет</option>
+      </select>
+    </div>
+    <div class="context-sub-section">
+      <div class="context-sub-title">🏷️ Состояния D&D 5e:</div>
+      <div class="ctx-conditions-grid" id="ctx-conditions-grid"></div>
+    </div>
     <div class="context-item" id="ctx-edit-token">✏️ Изменить параметры токена</div>
     <div class="context-item danger" id="ctx-delete-token">🗑️ Удалить токен</div>
   </div>
@@ -1117,37 +1311,40 @@
           <div class="char-col-right">
             <!-- 6 Характеристик D&D -->
             <div class="char-card">
-              <h4 class="char-section-title">🎲 Характеристики D&D 5e</h4>
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <h4 class="char-section-title" style="margin:0;">🎲 Характеристики D&D 5e (клик = бросок!)</h4>
+                <button type="button" id="btn-cs-roll-init" class="btn-primary-sm" title="Бросить инициативу 1d20 + ЛОВ в чат">⚡ Инициатива</button>
+              </div>
               <div class="abilities-grid">
                 <div class="ability-cell" data-stat="str">
                   <span class="stat-name">СИЛ</span>
                   <input type="number" id="cs-stat-str" class="stat-input" value="12" min="1" max="30">
-                  <span class="stat-mod" id="cs-mod-str">+1</span>
+                  <button type="button" class="stat-mod stat-roll-btn" id="cs-mod-str" data-roll-stat="str" title="Бросить проверку Силы в чат">+1</button>
                 </div>
                 <div class="ability-cell" data-stat="dex">
                   <span class="stat-name">ЛОВ</span>
                   <input type="number" id="cs-stat-dex" class="stat-input" value="16" min="1" max="30">
-                  <span class="stat-mod" id="cs-mod-dex">+3</span>
+                  <button type="button" class="stat-mod stat-roll-btn" id="cs-mod-dex" data-roll-stat="dex" title="Бросить проверку Ловкости в чат">+3</button>
                 </div>
                 <div class="ability-cell" data-stat="con">
                   <span class="stat-name">ТЕЛ</span>
                   <input type="number" id="cs-stat-con" class="stat-input" value="14" min="1" max="30">
-                  <span class="stat-mod" id="cs-mod-con">+2</span>
+                  <button type="button" class="stat-mod stat-roll-btn" id="cs-mod-con" data-roll-stat="con" title="Бросить проверку Телосложения в чат">+2</button>
                 </div>
                 <div class="ability-cell" data-stat="int">
                   <span class="stat-name">ИНТ</span>
                   <input type="number" id="cs-stat-int" class="stat-input" value="10" min="1" max="30">
-                  <span class="stat-mod" id="cs-mod-int">+0</span>
+                  <button type="button" class="stat-mod stat-roll-btn" id="cs-mod-int" data-roll-stat="int" title="Бросить проверку Интеллекта в чат">+0</button>
                 </div>
                 <div class="ability-cell" data-stat="wis">
                   <span class="stat-name">МДР</span>
                   <input type="number" id="cs-stat-wis" class="stat-input" value="14" min="1" max="30">
-                  <span class="stat-mod" id="cs-mod-wis">+2</span>
+                  <button type="button" class="stat-mod stat-roll-btn" id="cs-mod-wis" data-roll-stat="wis" title="Бросить проверку Мудрости в чат">+2</button>
                 </div>
                 <div class="ability-cell" data-stat="cha">
                   <span class="stat-name">ХАР</span>
                   <input type="number" id="cs-stat-cha" class="stat-input" value="8" min="1" max="30">
-                  <span class="stat-mod" id="cs-mod-cha">-1</span>
+                  <button type="button" class="stat-mod stat-roll-btn" id="cs-mod-cha" data-roll-stat="cha" title="Бросить проверку Харизмы в чат">-1</button>
                 </div>
               </div>
             </div>
@@ -1156,6 +1353,7 @@
             <div class="char-card">
               <h4 class="char-section-title">⚔️ Оружие, атаки и заклинания</h4>
               <textarea id="cs-attacks" rows="3" class="char-textarea" placeholder="например: Длинный лук (+5 к атаке, 1d8+3 колющий, 150/600 ft)&#10;Короткий меч (+5 к атаке, 1d6+3 колющий)">Длинный лук (+5 к атаке, 1d8+3 колющий, 150/600 ft)&#10;Короткий меч (+5 к атаке, 1d6+3 колющий)</textarea>
+              <div id="cs-interactive-attacks" class="cs-interactive-attacks"></div>
             </div>
 
             <!-- Умения и заметки -->
@@ -1226,8 +1424,28 @@
     </div>
   </div>
 
+  <!-- Модальное окно: Просмотр раздаточного материала (Handout) -->
+  <div class="modal-overlay" id="modal-handout-viewer">
+    <div class="modal modal-handout-card">
+      <div class="modal-header">
+        <h3 id="handout-viewer-title">📜 Раздаточный материал</h3>
+        <button class="modal-close" data-close="modal-handout-viewer">✕</button>
+      </div>
+      <div class="modal-body">
+        <img id="handout-viewer-img" class="handout-viewer-img hidden" src="" alt="Handout">
+        <div id="handout-viewer-content" class="handout-viewer-content"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-primary" data-close="modal-handout-viewer">Закрыть</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/socket.io/socket.io.js"></script>
   <script src="app.js"></script>
+  <script src="vtt_lighting.js"></script>
+  <script src="vtt_draw_fx.js"></script>
+  <script src="vtt_panels.js"></script>
   <script src="world_map.js"></script>
 </body>
 </html>
