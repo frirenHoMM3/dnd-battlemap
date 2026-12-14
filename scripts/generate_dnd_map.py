@@ -95,6 +95,59 @@ def draw_tactical_badge(draw, x, y, text, bg_color, border_color):
     except Exception:
         pass
 
+def extract_grid_walls(grid, cols, rows, cell_size):
+    """Extracts merged horizontal and vertical boundary walls between walkable (>0) and solid (0) cells."""
+    walls = []
+    # Horizontal edges (top/bottom of walkable cells)
+    for r in range(rows):
+        # Top edge of row r
+        start_c = None
+        for c in range(cols + 1):
+            is_edge = False
+            if c < cols and grid[r, c] > 0 and (r == 0 or grid[r - 1, c] == 0):
+                is_edge = True
+            if is_edge and start_c is None:
+                start_c = c
+            elif not is_edge and start_c is not None:
+                walls.append({'x1': start_c * cell_size, 'y1': r * cell_size, 'x2': c * cell_size, 'y2': r * cell_size, 'coverType': 'total'})
+                start_c = None
+        # Bottom edge of row r
+        start_c = None
+        for c in range(cols + 1):
+            is_edge = False
+            if c < cols and grid[r, c] > 0 and (r == rows - 1 or grid[r + 1, c] == 0):
+                is_edge = True
+            if is_edge and start_c is None:
+                start_c = c
+            elif not is_edge and start_c is not None:
+                walls.append({'x1': start_c * cell_size, 'y1': (r + 1) * cell_size, 'x2': c * cell_size, 'y2': (r + 1) * cell_size, 'coverType': 'total'})
+                start_c = None
+
+    # Vertical edges (left/right of walkable cells)
+    for c in range(cols):
+        start_r = None
+        for r in range(rows + 1):
+            is_edge = False
+            if r < rows and grid[r, c] > 0 and (c == 0 or grid[r, c - 1] == 0):
+                is_edge = True
+            if is_edge and start_r is None:
+                start_r = r
+            elif not is_edge and start_r is not None:
+                walls.append({'x1': c * cell_size, 'y1': start_r * cell_size, 'x2': c * cell_size, 'y2': r * cell_size, 'coverType': 'total'})
+                start_r = None
+        start_r = None
+        for r in range(rows + 1):
+            is_edge = False
+            if r < rows and grid[r, c] > 0 and (c == cols - 1 or grid[r, c + 1] == 0):
+                is_edge = True
+            if is_edge and start_r is None:
+                start_r = r
+            elif not is_edge and start_r is not None:
+                walls.append({'x1': (c + 1) * cell_size, 'y1': start_r * cell_size, 'x2': (c + 1) * cell_size, 'y2': r * cell_size, 'coverType': 'total'})
+                start_r = None
+
+    return walls
+
 def create_dungeon_map(width=2000, height=1500, detail='high', seed=None, prompt='', grid_size=None):
     global CELL_SIZE
     if grid_size is not None and grid_size > 0:
@@ -503,7 +556,8 @@ def create_dungeon_map(width=2000, height=1500, detail='high', seed=None, prompt
 
     # ВАЖНО: Сетка намеренно НЕ запекается в картинку,
     # так как сетку отрисовывает интерактивный VTT движок браузера (gridCanvas)!
-    return img
+    walls = extract_grid_walls(grid, cols, rows, CELL_SIZE)
+    return img, {'walls': walls, 'objects': []}
 
 def create_tavern_map(width=2000, height=1500, detail='high', seed=None, prompt='', grid_size=None):
     global CELL_SIZE
@@ -646,7 +700,19 @@ def create_tavern_map(width=2000, height=1500, detail='high', seed=None, prompt=
     img.paste(bar_layer, (0, 0), bar_layer)
     img.paste(hearth_glow, (0, 0), hearth_glow)
 
-    return img
+    door_gap_top = door_y - CELL_SIZE // 2
+    door_gap_bot = door_y + CELL_SIZE // 2
+    front_door_x = (bx1 + bx2) // 2
+    tavern_walls = [
+        {'x1': bx1, 'y1': by1, 'x2': bx2, 'y2': by1, 'coverType': 'total'},
+        {'x1': bx1, 'y1': by1, 'x2': bx1, 'y2': by2, 'coverType': 'total'},
+        {'x1': bx2, 'y1': by1, 'x2': bx2, 'y2': by2, 'coverType': 'total'},
+        {'x1': bx1, 'y1': by2, 'x2': front_door_x - CELL_SIZE // 2, 'y2': by2, 'coverType': 'total'},
+        {'x1': front_door_x + CELL_SIZE // 2, 'y1': by2, 'x2': bx2, 'y2': by2, 'coverType': 'total'},
+        {'x1': mid_x, 'y1': by1, 'x2': mid_x, 'y2': max(by1, door_gap_top), 'coverType': 'total'},
+        {'x1': mid_x, 'y1': min(by2, door_gap_bot), 'x2': mid_x, 'y2': by1 + (by2 - by1) // 2, 'coverType': 'total'}
+    ]
+    return img, {'walls': tavern_walls, 'objects': []}
 
 def create_cave_map(width=2000, height=1500, detail='high', seed=None, prompt='', grid_size=None):
     global CELL_SIZE
@@ -750,7 +816,8 @@ def create_cave_map(width=2000, height=1500, detail='high', seed=None, prompt=''
     img.paste(water_layer, (0, 0), water_layer)
     img.paste(shadow_layer, (0, 0), shadow_layer)
     img.paste(wall_layer, (0, 0), wall_layer)
-    return img
+    walls = extract_grid_walls(cave, cols, rows, CELL_SIZE)
+    return img, {'walls': walls, 'objects': []}
 
 def create_temple_map(width=2000, height=1500, detail='high', seed=None, prompt='', grid_size=None):
     global CELL_SIZE
@@ -831,7 +898,16 @@ def create_temple_map(width=2000, height=1500, detail='high', seed=None, prompt=
     img.paste(wall_layer, (0, 0), wall_layer)
     img.paste(col_layer, (0, 0), col_layer)
 
-    return img
+    door_top = mid_r * CELL_SIZE - CELL_SIZE
+    door_bot = mid_r * CELL_SIZE + CELL_SIZE
+    temple_walls = [
+        {'x1': bx1, 'y1': by1, 'x2': bx2, 'y2': by1, 'coverType': 'total'},
+        {'x1': bx1, 'y1': by2, 'x2': bx2, 'y2': by2, 'coverType': 'total'},
+        {'x1': bx2, 'y1': by1, 'x2': bx2, 'y2': by2, 'coverType': 'total'},
+        {'x1': bx1, 'y1': by1, 'x2': bx1, 'y2': door_top, 'coverType': 'total'},
+        {'x1': bx1, 'y1': door_bot, 'x2': bx1, 'y2': by2, 'coverType': 'total'}
+    ]
+    return img, {'walls': temple_walls, 'objects': []}
 
 def create_forest_ruins_map(width=2000, height=1500, detail='high', seed=None, prompt='', grid_size=None):
     global CELL_SIZE
@@ -899,7 +975,202 @@ def create_forest_ruins_map(width=2000, height=1500, detail='high', seed=None, p
 
     img.paste(floor_canvas, (0, 0), floor_canvas)
     img.paste(ruin_layer, (0, 0), ruin_layer)
-    return img
+    forest_walls = [
+        {'x1': rx, 'y1': ry, 'x2': rx + CELL_SIZE * 6, 'y2': ry, 'coverType': 'total'},
+        {'x1': rx, 'y1': ry, 'x2': rx, 'y2': ry + CELL_SIZE * 5, 'coverType': 'total'},
+        {'x1': rx + CELL_SIZE * 6, 'y1': ry + CELL_SIZE * 2, 'x2': rx + CELL_SIZE * 6, 'y2': ry + CELL_SIZE * 5, 'coverType': 'total'}
+    ]
+    return img, {'walls': forest_walls, 'objects': []}
+
+def create_village_map(width=2000, height=1500, detail='high', seed=None, prompt='', grid_size=None):
+    global CELL_SIZE
+    if grid_size is not None and grid_size > 0:
+        CELL_SIZE = grid_size
+    if seed is not None:
+        random.seed(seed)
+        np.random.seed(seed)
+
+    cols = width // CELL_SIZE
+    rows = height // CELL_SIZE
+
+    img = Image.new('RGB', (width, height), (54, 88, 42))
+    floor_canvas = Image.new('RGBA', (width, height), (0, 0, 0, 0))
+    floor_draw = ImageDraw.Draw(floor_canvas)
+
+    # 1. Meadow grass tiles
+    grass_colors = [(58, 94, 45), (52, 86, 40), (66, 102, 50), (49, 80, 38)]
+    for r in range(rows):
+        for c in range(cols):
+            col = random.choice(grass_colors)
+            floor_draw.rectangle([c * CELL_SIZE, r * CELL_SIZE, (c + 1) * CELL_SIZE, (r + 1) * CELL_SIZE], fill=(col[0], col[1], col[2], 255))
+
+    # 2. Main dirt crossroads + village cobblestone plaza
+    mid_c = cols // 2
+    mid_r = rows // 2
+    # East-West road
+    floor_draw.rectangle([0, (mid_r - 1) * CELL_SIZE, width, (mid_r + 2) * CELL_SIZE], fill=(138, 106, 72, 240))
+    # North-South road
+    floor_draw.rectangle([(mid_c - 1) * CELL_SIZE, 0, (mid_c + 2) * CELL_SIZE, height], fill=(138, 106, 72, 240))
+
+    # Cobblestone central square
+    sq_c1, sq_c2 = max(2, mid_c - 4), min(cols - 2, mid_c + 5)
+    sq_r1, sq_r2 = max(2, mid_r - 3), min(rows - 2, mid_r + 4)
+    for r in range(sq_r1, sq_r2):
+        for c in range(sq_c1, sq_c2):
+            sx = c * CELL_SIZE
+            sy = r * CELL_SIZE
+            shade = random.randint(-10, 10)
+            cob = (145 + shade, 142 + shade, 134 + shade, 255)
+            floor_draw.rectangle([sx + 1, sy + 1, sx + CELL_SIZE - 1, sy + CELL_SIZE - 1], fill=cob, outline=(105, 102, 95, 220))
+
+    img.paste(floor_canvas, (0, 0), floor_canvas)
+
+    prop_layer = Image.new('RGBA', (width, height), (0, 0, 0, 0))
+    prop_draw = ImageDraw.Draw(prop_layer)
+    wall_layer = Image.new('RGBA', (width, height), (0, 0, 0, 0))
+    wall_draw = ImageDraw.Draw(wall_layer)
+    glow_layer = Image.new('RGBA', (width, height), (0, 0, 0, 0))
+    glow_draw = ImageDraw.Draw(glow_layer)
+
+    # Central village stone well
+    well_cx = mid_c * CELL_SIZE + CELL_SIZE // 2
+    well_cy = mid_r * CELL_SIZE + CELL_SIZE // 2
+    prop_draw.ellipse([well_cx - 26, well_cy - 24, well_cx + 30, well_cy + 32], fill=(0, 0, 0, 110))
+    prop_draw.ellipse([well_cx - 24, well_cy - 24, well_cx + 24, well_cy + 24], fill=(120, 128, 138, 255), outline=(72, 78, 86, 255), width=4)
+    prop_draw.ellipse([well_cx - 15, well_cy - 15, well_cx + 15, well_cy + 15], fill=(32, 112, 168, 255))
+
+    # 3. Village houses (floors, wooden walls with doors, props, roofs accents)
+    buildings = [
+        # Elder's Hall / Tavern (top-left)
+        {'c': 4, 'r': 3, 'w': 9, 'h': 7, 'door': 'bottom', 'floor': (148, 98, 56), 'wall': (82, 56, 36), 'label': 'ТАВЕРНА', 'hearth': True},
+        # Blacksmith Forge (top-right)
+        {'c': cols - 13, 'r': 3, 'w': 8, 'h': 6, 'door': 'bottom', 'floor': (112, 108, 102), 'wall': (72, 68, 66), 'label': 'КУЗНИЦА', 'forge': True},
+        # Trading Post / Store (bottom-left)
+        {'c': 5, 'r': rows - 10, 'w': 7, 'h': 6, 'door': 'top', 'floor': (138, 92, 52), 'wall': (86, 58, 36), 'label': 'ЛАВКА'},
+        # Watchtower / Guardhouse (bottom-right)
+        {'c': cols - 12, 'r': rows - 10, 'w': 7, 'h': 6, 'door': 'top', 'floor': (128, 124, 118), 'wall': (76, 80, 90), 'label': 'ЗАСТАВА'},
+        # Cottage by the road (mid-left north)
+        {'c': 3, 'r': mid_r + 3, 'w': 5, 'h': 4, 'door': 'right', 'floor': (142, 95, 55), 'wall': (92, 62, 38), 'label': 'ДОМ СТАРОСТЫ'},
+        # Fisherman Cottage (mid-right)
+        {'c': cols - 8, 'r': mid_r - 6, 'w': 5, 'h': 4, 'door': 'left', 'floor': (136, 92, 54), 'wall': (88, 60, 38), 'label': 'ХИЖИНА'}
+    ]
+
+    village_walls = []
+    village_objects = []
+
+    for idx, b in enumerate(buildings):
+        bx1 = max(CELL_SIZE, b['c'] * CELL_SIZE)
+        by1 = max(CELL_SIZE, b['r'] * CELL_SIZE)
+        bx2 = min(width - CELL_SIZE, (b['c'] + b['w']) * CELL_SIZE)
+        by2 = min(height - CELL_SIZE, (b['r'] + b['h']) * CELL_SIZE)
+        if bx2 - bx1 < CELL_SIZE * 3 or by2 - by1 < CELL_SIZE * 3:
+            continue
+
+        # Drop shadow around building
+        prop_draw.rectangle([bx1 + 8, by1 + 10, bx2 + 12, by2 + 12], fill=(0, 0, 0, 95))
+
+        # Wooden plank / stone interior floor
+        fc = b['floor']
+        for py in range(by1, by2, max(8, CELL_SIZE // 3)):
+            ph = min(max(8, CELL_SIZE // 3), by2 - py)
+            shade = random.randint(-8, 8)
+            prop_draw.rectangle([bx1, py, bx2, py + ph], fill=(fc[0] + shade, fc[1] + shade, fc[2] + shade, 255))
+            prop_draw.line([(bx1, py + ph), (bx2, py + ph)], fill=(45, 30, 18, 130), width=1)
+
+        # Interior furniture/props
+        cx = (bx1 + bx2) // 2
+        cy = (by1 + by2) // 2
+        prop_draw.rectangle([cx - 32, cy - 16, cx + 32, cy + 16], fill=(115, 72, 36, 255), outline=(65, 38, 18, 255), width=2)
+        if b.get('forge'):
+            prop_draw.rectangle([bx2 - 44, by1 + 14, bx2 - 12, by1 + 48], fill=(55, 55, 60, 255), outline=(234, 88, 12, 255), width=2)
+            glow_draw.ellipse([bx2 - 120, by1 - 30, bx2 + 30, by1 + 110], fill=(249, 115, 22, 80))
+        if b.get('hearth'):
+            prop_draw.rectangle([bx1 + 12, by1 + 12, bx1 + 46, by1 + 44], fill=(64, 64, 70, 255), outline=(245, 158, 11, 255), width=2)
+            glow_draw.ellipse([bx1 - 30, by1 - 30, bx1 + 120, by1 + 110], fill=(251, 146, 60, 75))
+
+        # Walls with 1-cell doorway gap
+        wc = (*b['wall'], 255)
+        door = b['door']
+        door_half = CELL_SIZE // 2
+        door_x = (bx1 + bx2) // 2
+        door_y = (by1 + by2) // 2
+
+        # Top wall
+        if door == 'top':
+            wall_draw.line([(bx1, by1), (door_x - door_half, by1)], fill=wc, width=10)
+            wall_draw.line([(door_x + door_half, by1), (bx2, by1)], fill=wc, width=10)
+            village_walls.append({'x1': bx1, 'y1': by1, 'x2': door_x - door_half, 'y2': by1, 'coverType': 'total'})
+            village_walls.append({'x1': door_x + door_half, 'y1': by1, 'x2': bx2, 'y2': by1, 'coverType': 'total'})
+        else:
+            wall_draw.line([(bx1, by1), (bx2, by1)], fill=wc, width=10)
+            village_walls.append({'x1': bx1, 'y1': by1, 'x2': bx2, 'y2': by1, 'coverType': 'total'})
+
+        # Bottom wall
+        if door == 'bottom':
+            wall_draw.line([(bx1, by2), (door_x - door_half, by2)], fill=wc, width=10)
+            wall_draw.line([(door_x + door_half, by2), (bx2, by2)], fill=wc, width=10)
+            village_walls.append({'x1': bx1, 'y1': by2, 'x2': door_x - door_half, 'y2': by2, 'coverType': 'total'})
+            village_walls.append({'x1': door_x + door_half, 'y1': by2, 'x2': bx2, 'y2': by2, 'coverType': 'total'})
+        else:
+            wall_draw.line([(bx1, by2), (bx2, by2)], fill=wc, width=10)
+            village_walls.append({'x1': bx1, 'y1': by2, 'x2': bx2, 'y2': by2, 'coverType': 'total'})
+
+        # Left wall
+        if door == 'left':
+            wall_draw.line([(bx1, by1), (bx1, door_y - door_half)], fill=wc, width=10)
+            wall_draw.line([(bx1, door_y + door_half), (bx1, by2)], fill=wc, width=10)
+            village_walls.append({'x1': bx1, 'y1': by1, 'x2': bx1, 'y2': door_y - door_half, 'coverType': 'total'})
+            village_walls.append({'x1': bx1, 'y1': door_y + door_half, 'x2': bx1, 'y2': by2, 'coverType': 'total'})
+        else:
+            wall_draw.line([(bx1, by1), (bx1, by2)], fill=wc, width=10)
+            village_walls.append({'x1': bx1, 'y1': by1, 'x2': bx1, 'y2': by2, 'coverType': 'total'})
+
+        # Right wall
+        if door == 'right':
+            wall_draw.line([(bx2, by1), (bx2, door_y - door_half)], fill=wc, width=10)
+            wall_draw.line([(bx2, door_y + door_half), (bx2, by2)], fill=wc, width=10)
+            village_walls.append({'x1': bx2, 'y1': by1, 'x2': bx2, 'y2': door_y - door_half, 'coverType': 'total'})
+            village_walls.append({'x1': bx2, 'y1': door_y + door_half, 'x2': bx2, 'y2': by2, 'coverType': 'total'})
+        else:
+            wall_draw.line([(bx2, by1), (bx2, by2)], fill=wc, width=10)
+            village_walls.append({'x1': bx2, 'y1': by1, 'x2': bx2, 'y2': by2, 'coverType': 'total'})
+
+        draw_tactical_badge(wall_draw, cx, by1 - 14, b['label'], (24, 28, 38, 220), (217, 119, 6, 255))
+
+    # 4. Village carts, crates, wooden fences and perimeter trees
+    cart_x = (mid_c - 3) * CELL_SIZE
+    cart_y = (mid_r + 1) * CELL_SIZE
+    prop_draw.rectangle([cart_x, cart_y, cart_x + CELL_SIZE * 2, cart_y + CELL_SIZE], fill=(120, 74, 34, 255), outline=(65, 38, 16, 255), width=3)
+    village_objects.append({
+        'name': 'Деревянная повозка',
+        'x': cart_x,
+        'y': cart_y,
+        'wCells': 2,
+        'hCells': 1,
+        'coverType': 'half',
+        'color': '#784a22',
+        'icon': '🛒'
+    })
+
+    # Trees along village outskirts
+    tree_spots = [
+        (CELL_SIZE * 2, CELL_SIZE * 2), (width - CELL_SIZE * 2, CELL_SIZE * 2),
+        (CELL_SIZE * 2, height - CELL_SIZE * 2), (width - CELL_SIZE * 2, height - CELL_SIZE * 2),
+        (CELL_SIZE * 2, mid_r * CELL_SIZE - CELL_SIZE * 3), (width - CELL_SIZE * 2, mid_r * CELL_SIZE + CELL_SIZE * 4),
+        (mid_c * CELL_SIZE - CELL_SIZE * 3, CELL_SIZE * 2), (mid_c * CELL_SIZE + CELL_SIZE * 4, height - CELL_SIZE * 2)
+    ]
+    for tx, ty in tree_spots:
+        tr = int(CELL_SIZE * 0.95)
+        prop_draw.ellipse([tx - tr + 10, ty - tr + 12, tx + tr + 10, ty + tr + 12], fill=(0, 0, 0, 90))
+        prop_draw.ellipse([tx - tr, ty - tr, tx + tr, ty + tr], fill=(34, 78, 34, 255), outline=(22, 54, 22, 255), width=3)
+        prop_draw.ellipse([tx - tr // 2, ty - tr // 2, tx + tr // 3, ty + tr // 3], fill=(48, 102, 46, 230))
+
+    glow_layer = glow_layer.filter(ImageFilter.GaussianBlur(radius=16))
+    img.paste(prop_layer, (0, 0), prop_layer)
+    img.paste(wall_layer, (0, 0), wall_layer)
+    img.paste(glow_layer, (0, 0), glow_layer)
+
+    return img, {'walls': village_walls, 'objects': village_objects}
 
 MAP_GENERATORS = {
     'dungeon': create_dungeon_map,
@@ -907,6 +1178,7 @@ MAP_GENERATORS = {
     'cave': create_cave_map,
     'temple': create_temple_map,
     'forest': create_forest_ruins_map,
+    'village': create_village_map,
     'house': create_tavern_map # uses warm indoor floorplan
 }
 
@@ -1406,9 +1678,13 @@ def inpaint_map(base_map_path=None, selection_col=0, selection_row=0, selection_
 
     return canvas, result_meta
 
-def generate_map(location_type='dungeon', width=2000, height=1500, detail='high', output_path=None, seed=None, prompt='', grid_size=None):
+def generate_map(location_type='dungeon', width=2000, height=1500, detail='high', output_path=None, seed=None, prompt='', grid_size=None, meta_json=False):
     gen_func = MAP_GENERATORS.get(location_type.lower(), create_dungeon_map)
-    img = gen_func(width=width, height=height, detail=detail, seed=seed, prompt=prompt, grid_size=grid_size)
+    result = gen_func(width=width, height=height, detail=detail, seed=seed, prompt=prompt, grid_size=grid_size)
+    if isinstance(result, tuple):
+        img, meta = result
+    else:
+        img, meta = result, {'walls': [], 'objects': []}
 
     if output_path in ('stdout', '-'):
         import io
@@ -1420,12 +1696,20 @@ def generate_map(location_type='dungeon', width=2000, height=1500, detail='high'
         os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
         img.save(output_path, 'PNG', optimize=True)
         print(f"SUCCESS: Map generated at {output_path} ({width}x{height}px)", file=sys.stderr)
+        if meta_json:
+            print(json.dumps({
+                'ok': True,
+                'width': width,
+                'height': height,
+                'walls': meta.get('walls', []),
+                'objects': meta.get('objects', [])
+            }, ensure_ascii=False))
     return img
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description="D&D Tactical Battlemap Generator")
     parser.add_argument('--mode', type=str, default='full', choices=['full', 'selective'], help='Generation mode (full map or selective inpaint)')
-    parser.add_argument('--type', type=str, default='dungeon', choices=['dungeon', 'tavern', 'cave', 'temple', 'forest', 'house'], help='D&D Location Type')
+    parser.add_argument('--type', type=str, default='dungeon', choices=['dungeon', 'tavern', 'cave', 'temple', 'forest', 'village', 'house'], help='D&D Location Type')
     parser.add_argument('--width', type=int, default=2000, help='Map width in px')
     parser.add_argument('--height', type=int, default=1500, help='Map height in px')
     parser.add_argument('--detail', type=str, default='high', help='Detail level')
@@ -1433,6 +1717,7 @@ if __name__ == '__main__':
     parser.add_argument('--grid-size', type=int, default=50, help='Cell size in px')
     parser.add_argument('--seed', type=int, default=None, help='Random seed')
     parser.add_argument('--prompt', type=str, default='', help='Tactical prompt description')
+    parser.add_argument('--meta-json', action='store_true', help='Print JSON metadata including auto-generated walls')
 
     # Selective inpainting CLI arguments
     parser.add_argument('--base-map', type=str, default=None, help='Base map image path')
@@ -1468,5 +1753,6 @@ if __name__ == '__main__':
             output_path=args.out,
             seed=args.seed,
             prompt=args.prompt,
-            grid_size=args.grid_size
+            grid_size=args.grid_size,
+            meta_json=args.meta_json
         )

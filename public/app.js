@@ -172,6 +172,7 @@ applyTheme(state.theme);
 // ---------------- Подключение Socket.io ----------------
 // Предварительная инициализация фона и холста
 setupCanvasDimensions(2200, 1600);
+updateTransform();
 loadMapImage(state.map.url);
 
 socket.on('init_state', (roomData) => {
@@ -399,12 +400,10 @@ viewport.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 function screenToWorld(clientX, clientY) {
-  const rect = viewport.getBoundingClientRect();
-  const screenX = clientX - rect.left;
-  const screenY = clientY - rect.top;
+  const wRect = world.getBoundingClientRect();
   return {
-    x: (screenX - state.view.x) / state.view.scale,
-    y: (screenY - state.view.y) / state.view.scale
+    x: (clientX - wRect.left) / state.view.scale,
+    y: (clientY - wRect.top) / state.view.scale
   };
 }
 
@@ -666,7 +665,6 @@ window.addEventListener('mousemove', (e) => {
       token.x = targetX;
       token.y = targetY;
       updateTokenDomPosition(token);
-      if (window.VttLighting) window.VttLighting.requestRender();
 
       // Расчет расстояния и оставшейся скорости существа
       const gs = state.map.gridSize;
@@ -691,10 +689,6 @@ window.addEventListener('mousemove', (e) => {
   }
 
   // Перетаскивание объекта мебели
-  if (window.VttDrawFx) {
-    window.VttDrawFx.handleMouseUp();
-  }
-
   if (state.draggingObjectId) {
     let targetX = worldPos.x - state.objDragOffset.x;
     let targetY = worldPos.y - state.objDragOffset.y;
@@ -817,6 +811,7 @@ window.addEventListener('mouseup', () => {
     }
 
     state.draggingTokenId = null;
+    if (window.VttLighting) window.VttLighting.requestRender();
   }
 
   if (window.VttDrawFx) {
@@ -1707,7 +1702,9 @@ function updateTokenDomPosition(token) {
   if (!el) return;
   el.style.left = `${token.x}px`;
   el.style.top = `${token.y}px`;
-  if (window.VttLighting) window.VttLighting.requestRender();
+  if (window.VttLighting && state.draggingTokenId !== token.id) {
+    window.VttLighting.requestRender();
+  }
   if (window.VttDrawFx) window.VttDrawFx.renderDrawings();
 }
 
@@ -1828,6 +1825,14 @@ socket.on('walls_cleared', () => {
   if (window.VttLighting) window.VttLighting.requestRender();
 });
 
+socket.on('walls_batch_created', ({ walls }) => {
+  state.walls = Array.isArray(walls) ? walls : [];
+  state.hoveredWallId = null;
+  drawWalls();
+  updateWallsSummaryList();
+  if (window.VttLighting) window.VttLighting.requestRender();
+});
+
 socket.on('object_created', (newObj) => {
   state.objects.push(newObj);
   createObjectElement(newObj);
@@ -1865,6 +1870,13 @@ socket.on('object_deleted', (id) => {
 
 socket.on('objects_cleared', () => {
   state.objects = [];
+  renderObjects();
+  updateObjectsSummaryList();
+  if (window.VttLighting) window.VttLighting.requestRender();
+});
+
+socket.on('objects_batch_created', ({ objects }) => {
+  state.objects = Array.isArray(objects) ? objects : [];
   renderObjects();
   updateObjectsSummaryList();
   if (window.VttLighting) window.VttLighting.requestRender();
@@ -2882,6 +2894,7 @@ function getMapTitleByType(type, prompt = '') {
     case 'cave': baseTitle = '⛰️ Пещера'; break;
     case 'temple': baseTitle = '🏛️ Храм'; break;
     case 'forest': baseTitle = '🌲 Лесные руины'; break;
+    case 'village': baseTitle = '🏘️ Деревня'; break;
   }
 
   const reqs = analyzeTacticalPrompt(prompt);
@@ -2890,6 +2903,51 @@ function getMapTitleByType(type, prompt = '') {
     return `${baseTitle} (${names.join(', ')})`;
   }
   return baseTitle;
+}
+
+function extractClientGridWalls(grid, cols, rows, gs) {
+  const walls = [];
+  for (let r = 0; r < rows; r++) {
+    let startC = null;
+    for (let c = 0; c <= cols; c++) {
+      const isEdge = c < cols && grid[r][c] > 0 && (r === 0 || grid[r - 1][c] === 0);
+      if (isEdge && startC === null) startC = c;
+      else if (!isEdge && startC !== null) {
+        walls.push({ x1: startC * gs, y1: r * gs, x2: c * gs, y2: r * gs, coverType: 'total' });
+        startC = null;
+      }
+    }
+    startC = null;
+    for (let c = 0; c <= cols; c++) {
+      const isEdge = c < cols && grid[r][c] > 0 && (r === rows - 1 || grid[r + 1][c] === 0);
+      if (isEdge && startC === null) startC = c;
+      else if (!isEdge && startC !== null) {
+        walls.push({ x1: startC * gs, y1: (r + 1) * gs, x2: c * gs, y2: (r + 1) * gs, coverType: 'total' });
+        startC = null;
+      }
+    }
+  }
+  for (let c = 0; c < cols; c++) {
+    let startR = null;
+    for (let r = 0; r <= rows; r++) {
+      const isEdge = r < rows && grid[r][c] > 0 && (c === 0 || grid[r][c - 1] === 0);
+      if (isEdge && startR === null) startR = r;
+      else if (!isEdge && startR !== null) {
+        walls.push({ x1: c * gs, y1: startR * gs, x2: c * gs, y2: r * gs, coverType: 'total' });
+        startR = null;
+      }
+    }
+    startR = null;
+    for (let r = 0; r <= rows; r++) {
+      const isEdge = r < rows && grid[r][c] > 0 && (c === cols - 1 || grid[r][c + 1] === 0);
+      if (isEdge && startR === null) startR = r;
+      else if (!isEdge && startR !== null) {
+        walls.push({ x1: (c + 1) * gs, y1: startR * gs, x2: (c + 1) * gs, y2: r * gs, coverType: 'total' });
+        startR = null;
+      }
+    }
+  }
+  return walls;
 }
 
 // Процедурный генератор тактических карт D&D (клиентский движок на Canvas)
@@ -2903,6 +2961,8 @@ function generateClientSideDndMap(type, width = 2000, height = 1500, customGs = 
   const gs = customGs || parseInt(document.getElementById('grid-size-slider')?.value, 10) || state.map?.gridSize || 50;
   const cols = Math.floor(width / gs);
   const rows = Math.floor(height / gs);
+  let generatedWalls = [];
+  let generatedObjects = [];
 
   // Семантический анализ промпта: выявляем ВСЕ запрошенные тактические элементы
   const requests = analyzeTacticalPrompt(prompt);
@@ -3599,6 +3659,8 @@ function generateClientSideDndMap(type, width = 2000, height = 1500, customGs = 
       }
     }
 
+    generatedWalls = extractClientGridWalls(grid, cols, rows, gs);
+
   } else if (type === 'cave') {
     ctx.fillStyle = '#171615';
     ctx.fillRect(0, 0, width, height);
@@ -3607,6 +3669,24 @@ function generateClientSideDndMap(type, width = 2000, height = 1500, customGs = 
     ctx.beginPath();
     ctx.ellipse(width / 2, height / 2, width * 0.42, height * 0.4, 0, 0, Math.PI * 2);
     ctx.fill();
+
+    // Стены пещеры по краю каверны (восьмиугольник для рейкаста)
+    const cx = width / 2;
+    const cy = height / 2;
+    const rx = width * 0.42;
+    const ry = height * 0.4;
+    const segs = 12;
+    for (let i = 0; i < segs; i++) {
+      const a1 = (i / segs) * Math.PI * 2;
+      const a2 = ((i + 1) / segs) * Math.PI * 2;
+      generatedWalls.push({
+        x1: Math.round(cx + Math.cos(a1) * rx),
+        y1: Math.round(cy + Math.sin(a1) * ry),
+        x2: Math.round(cx + Math.cos(a2) * rx),
+        y2: Math.round(cy + Math.sin(a2) * ry),
+        coverType: 'total'
+      });
+    }
 
     ctx.strokeStyle = '#0284c7';
     ctx.lineWidth = gs * 1.5;
@@ -3678,6 +3758,15 @@ function generateClientSideDndMap(type, width = 2000, height = 1500, customGs = 
     ctx.fillStyle = fireGrad;
     ctx.fillRect(startX, startY + Math.floor(th / 2) - gs * 4, gs * 8, gs * 8);
 
+    const midDoorX = startX + Math.floor(tw / 2 / gs) * gs;
+    generatedWalls.push(
+      { x1: startX, y1: startY, x2: startX + tw, y2: startY, coverType: 'total' },
+      { x1: startX, y1: startY, x2: startX, y2: startY + th, coverType: 'total' },
+      { x1: startX + tw, y1: startY, x2: startX + tw, y2: startY + th, coverType: 'total' },
+      { x1: startX, y1: startY + th, x2: midDoorX - gs, y2: startY + th, coverType: 'total' },
+      { x1: midDoorX + gs, y1: startY + th, x2: startX + tw, y2: startY + th, coverType: 'total' }
+    );
+
   } else if (type === 'temple') {
     ctx.fillStyle = '#1e293b';
     ctx.fillRect(0, 0, width, height);
@@ -3712,6 +3801,118 @@ function generateClientSideDndMap(type, width = 2000, height = 1500, customGs = 
       ctx.strokeRect((cols - 6) * gs + 4, r * gs + 4, gs - 8, gs - 8);
     }
 
+    const bx1 = gs * 2;
+    const by1 = gs * 2;
+    const bx2 = (cols - 2) * gs;
+    const by2 = (rows - 2) * gs;
+    const doorLeft = Math.floor(cols / 2 - 1) * gs;
+    const doorRight = Math.floor(cols / 2 + 1) * gs;
+    generatedWalls.push(
+      { x1: bx1, y1: by1, x2: bx2, y2: by1, coverType: 'total' },
+      { x1: bx1, y1: by1, x2: bx1, y2: by2, coverType: 'total' },
+      { x1: bx2, y1: by1, x2: bx2, y2: by2, coverType: 'total' },
+      { x1: bx1, y1: by2, x2: doorLeft, y2: by2, coverType: 'total' },
+      { x1: doorRight, y1: by2, x2: bx2, y2: by2, coverType: 'total' }
+    );
+
+  } else if (type === 'village') {
+    // Полноценная деревня: луга, дороги, брусчатая площадь, колодец, 6 домов со стенами и дверями
+    ctx.fillStyle = '#36582a';
+    ctx.fillRect(0, 0, width, height);
+
+    const midC = Math.floor(cols / 2);
+    const midR = Math.floor(rows / 2);
+
+    // Дороги (крест-накрест)
+    ctx.fillStyle = '#8a6a48';
+    ctx.fillRect(0, (midR - 1) * gs, width, gs * 3);
+    ctx.fillRect((midC - 1) * gs, 0, gs * 3, height);
+
+    // Брусчатая площадь в центре
+    for (let r = midR - 3; r < midR + 4; r++) {
+      for (let c = midC - 4; c < midC + 5; c++) {
+        ctx.fillStyle = (r + c) % 2 === 0 ? '#918e86' : '#85827a';
+        ctx.fillRect(c * gs + 1, r * gs + 1, gs - 2, gs - 2);
+      }
+    }
+
+    // Колодец в центре
+    const wcx = midC * gs + gs / 2;
+    const wcy = midR * gs + gs / 2;
+    ctx.fillStyle = '#78808a';
+    ctx.beginPath(); ctx.arc(wcx, wcy, gs * 0.48, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#2070a8';
+    ctx.beginPath(); ctx.arc(wcx, wcy, gs * 0.3, 0, Math.PI * 2); ctx.fill();
+
+    const houses = [
+      { c: 4, r: 3, w: 9, h: 7, door: 'bottom', floor: '#946238', wall: '#523824', label: 'ТАВЕРНА' },
+      { c: cols - 13, r: 3, w: 8, h: 6, door: 'bottom', floor: '#706c66', wall: '#484442', label: 'КУЗНИЦА' },
+      { c: 5, r: rows - 10, w: 7, h: 6, door: 'top', floor: '#8a5c34', wall: '#563a24', label: 'ЛАВКА' },
+      { c: cols - 12, r: rows - 10, w: 7, h: 6, door: 'top', floor: '#807c76', wall: '#4c505a', label: 'ЗАСТАВА' },
+      { c: 3, r: midR + 3, w: 5, h: 4, door: 'right', floor: '#8e5f37', wall: '#5c3e26', label: 'ДОМ СТАРОСТЫ' },
+      { c: cols - 8, r: midR - 6, w: 5, h: 4, door: 'left', floor: '#885c36', wall: '#583c26', label: 'ХИЖИНА' }
+    ];
+
+    houses.forEach((b) => {
+      const bx1 = b.c * gs;
+      const by1 = b.r * gs;
+      const bx2 = (b.c + b.w) * gs;
+      const by2 = (b.r + b.h) * gs;
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.fillRect(bx1 + 6, by1 + 6, bx2 - bx1, by2 - by1);
+      ctx.fillStyle = b.floor;
+      ctx.fillRect(bx1, by1, bx2 - bx1, by2 - by1);
+      ctx.strokeStyle = b.wall;
+      ctx.lineWidth = 8;
+      ctx.strokeRect(bx1, by1, bx2 - bx1, by2 - by1);
+
+      const dHalf = Math.floor(gs / 2);
+      const dx = Math.floor((bx1 + bx2) / 2);
+      const dy = Math.floor((by1 + by2) / 2);
+      ctx.fillStyle = b.floor;
+      if (b.door === 'top') {
+        ctx.fillRect(dx - dHalf, by1 - 5, gs, 10);
+        generatedWalls.push({ x1: bx1, y1: by1, x2: dx - dHalf, y2: by1, coverType: 'total' });
+        generatedWalls.push({ x1: dx + dHalf, y1: by1, x2: bx2, y2: by1, coverType: 'total' });
+      } else {
+        generatedWalls.push({ x1: bx1, y1: by1, x2: bx2, y2: by1, coverType: 'total' });
+      }
+      if (b.door === 'bottom') {
+        ctx.fillRect(dx - dHalf, by2 - 5, gs, 10);
+        generatedWalls.push({ x1: bx1, y1: by2, x2: dx - dHalf, y2: by2, coverType: 'total' });
+        generatedWalls.push({ x1: dx + dHalf, y1: by2, x2: bx2, y2: by2, coverType: 'total' });
+      } else {
+        generatedWalls.push({ x1: bx1, y1: by2, x2: bx2, y2: by2, coverType: 'total' });
+      }
+      if (b.door === 'left') {
+        ctx.fillRect(bx1 - 5, dy - dHalf, 10, gs);
+        generatedWalls.push({ x1: bx1, y1: by1, x2: bx1, y2: dy - dHalf, coverType: 'total' });
+        generatedWalls.push({ x1: bx1, y1: dy + dHalf, x2: bx1, y2: by2, coverType: 'total' });
+      } else {
+        generatedWalls.push({ x1: bx1, y1: by1, x2: bx1, y2: by2, coverType: 'total' });
+      }
+      if (b.door === 'right') {
+        ctx.fillRect(bx2 - 5, dy - dHalf, 10, gs);
+        generatedWalls.push({ x1: bx2, y1: by1, x2: bx2, y2: dy - dHalf, coverType: 'total' });
+        generatedWalls.push({ x1: bx2, y1: dy + dHalf, x2: bx2, y2: by2, coverType: 'total' });
+      } else {
+        generatedWalls.push({ x1: bx2, y1: by1, x2: bx2, y2: by2, coverType: 'total' });
+      }
+
+      drawTacticalBadge(ctx, dx, by1 - 14, b.label, '#181c26', '#d97706');
+    });
+
+    generatedObjects.push({
+      name: 'Повозка на площади',
+      x: (midC - 3) * gs,
+      y: (midR + 1) * gs,
+      wCells: 2,
+      hCells: 1,
+      coverType: 'half',
+      color: '#784a22',
+      icon: '🛒'
+    });
+
   } else {
     // 5. Лесные руины
     ctx.fillStyle = '#23441e';
@@ -3735,6 +3936,12 @@ function generateClientSideDndMap(type, width = 2000, height = 1500, customGs = 
     ctx.fillRect(gs * 6, gs * 4, gs, gs * 6);
     ctx.fillRect(gs * 18, gs * 12, gs * 8, gs);
 
+    generatedWalls.push(
+      { x1: gs * 6, y1: gs * 4, x2: gs * 14, y2: gs * 4, coverType: 'total' },
+      { x1: gs * 6, y1: gs * 4, x2: gs * 6, y2: gs * 10, coverType: 'total' },
+      { x1: gs * 18, y1: gs * 12, x2: gs * 26, y2: gs * 12, coverType: 'total' }
+    );
+
     // Валуны и кроны деревьев
     ctx.fillStyle = '#143812';
     for (let i = 0; i < 10; i++) {
@@ -3755,6 +3962,8 @@ function generateClientSideDndMap(type, width = 2000, height = 1500, customGs = 
     url: canvas.toDataURL('image/png'),
     width,
     height,
+    walls: generatedWalls,
+    objects: generatedObjects,
     title: getMapTitleByType(type, prompt)
   };
 }
@@ -3825,22 +4034,30 @@ if (btnRunMapGen) {
 
       document.getElementById('map-url-input').value = data.url;
 
-      // Очищаем старые стены и старые препятствия от предыдущей карты, чтобы они не рассекали новые комнаты!
-      state.walls = [];
-      drawWalls();
-      updateWallsSummaryList();
-      socket.emit('walls_clear');
+      // Автоматически создаем стены для сгенерированной карты (при ручной загрузке стены создаются вручную)
+      if (Array.isArray(data.walls) && data.walls.length > 0) {
+        socket.emit('walls_batch_create', { walls: data.walls, replace: true });
+      } else {
+        state.walls = [];
+        drawWalls();
+        updateWallsSummaryList();
+        socket.emit('walls_clear');
+      }
 
-      state.objects = [];
-      renderObjects();
-      updateObjectsSummaryList();
-      socket.emit('objects_clear');
+      if (Array.isArray(data.objects) && data.objects.length > 0) {
+        socket.emit('objects_batch_create', { objects: data.objects, replace: true });
+      } else {
+        state.objects = [];
+        renderObjects();
+        updateObjectsSummaryList();
+        socket.emit('objects_clear');
+      }
 
       // Центрируем камеру на новой карте
       state.view.x = 0;
       state.view.y = 0;
       state.view.scale = 1;
-      updateViewportTransform();
+      updateTransform();
 
       // Автоматически применяем новую сгенерированную карту к столу
       state.map.url = data.url;

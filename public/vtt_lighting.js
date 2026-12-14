@@ -230,8 +230,11 @@
 
     (state.tokens || []).forEach((t) => {
       const sizePx = (t.size || 1) * gs;
-      const cx = t.x + sizePx / 2;
-      const cy = t.y + sizePx / 2;
+      const isDraggingThis = state.draggingTokenId === t.id && state.tokenOriginalPos;
+      const useX = isDraggingThis ? state.tokenOriginalPos.x : t.x;
+      const useY = isDraggingThis ? state.tokenOriginalPos.y : t.y;
+      const cx = useX + sizePx / 2;
+      const cy = useY + sizePx / 2;
 
       const brightFt = Number(t.brightLight) || 0;
       const dimFt = Number(t.dimLight) || 0;

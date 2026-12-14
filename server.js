@@ -114,6 +114,7 @@ function getMapTitleByType(type, prompt = '') {
     case 'cave': baseTitle = '⛰️ Пещера'; break;
     case 'temple': baseTitle = '🏛️ Храм'; break;
     case 'forest': baseTitle = '🌲 Лесные руины'; break;
+    case 'village': baseTitle = '🏘️ Деревня'; break;
   }
   const reqs = analyzeTacticalPrompt(prompt);
   if (reqs.length > 0) {
@@ -129,7 +130,7 @@ app.post('/api/generate-map', async (req, res) => {
     const { type = 'dungeon', width = 2000, height = 1500, detail = 'high', seed, gridSize = 50, prompt = '' } = req.body;
 
     // СТРОГОЕ ОГРАНИЧЕНИЕ: Разрешены ТОЛЬКО локации D&D (никаких цветов, джойстиков и посторонних картинок!)
-    const ALLOWED_TYPES = ['dungeon', 'tavern', 'cave', 'temple', 'forest', 'house'];
+    const ALLOWED_TYPES = ['dungeon', 'tavern', 'cave', 'temple', 'forest', 'village', 'house'];
     const safeType = ALLOWED_TYPES.includes(String(type).toLowerCase()) ? String(type).toLowerCase() : 'dungeon';
     const safeWidth = Math.max(800, Math.min(3000, parseInt(width, 10) || 2000));
     const safeHeight = Math.max(600, Math.min(2400, parseInt(height, 10) || 1500));
@@ -138,6 +139,8 @@ app.post('/api/generate-map', async (req, res) => {
     const safePrompt = String(prompt || '').trim();
 
     const scriptPath = path.join(__dirname, 'scripts', 'generate_dnd_map.py');
+    const filename = `gen-map-${safeType}-${Date.now()}.png`;
+    const filePath = path.join(uploadsDir, filename);
 
     const pyArgs = [
       '-B',
@@ -148,7 +151,8 @@ app.post('/api/generate-map', async (req, res) => {
       '--detail', String(detail),
       '--seed', String(safeSeed),
       '--grid-size', String(safeGridSize),
-      '--out', 'stdout'
+      '--out', filePath,
+      '--meta-json'
     ];
 
     if (safePrompt) {
@@ -158,14 +162,14 @@ app.post('/api/generate-map', async (req, res) => {
     console.log(`[AI Map Gen] Запуск генерации тактической карты "${safeType}" (${safeWidth}x${safeHeight}px, prompt: "${safePrompt}") на ресурсах ПК...`);
 
     const py = spawn('python', pyArgs);
-    const chunks = [];
+    let stdoutStr = '';
     let errOutput = '';
 
-    py.stdout.on('data', (chunk) => chunks.push(chunk));
+    py.stdout.on('data', (chunk) => { stdoutStr += chunk.toString(); });
     py.stderr.on('data', (data) => { errOutput += data.toString(); });
 
     py.on('close', async (code) => {
-      if (code !== 0 || chunks.length === 0) {
+      if (code !== 0 || !fs.existsSync(filePath)) {
         console.error(`[AI Map Gen] Ошибка Python (код ${code}):`, errOutput);
         return res.status(500).json({
           ok: false,
@@ -173,25 +177,25 @@ app.post('/api/generate-map', async (req, res) => {
         });
       }
 
-      const imgBuffer = Buffer.concat(chunks);
-      const filename = `gen-map-${safeType}-${Date.now()}.png`;
-      const filePath = path.join(uploadsDir, filename);
-
-      let savedUrl = `/uploads/${filename}`;
+      let meta = { walls: [], objects: [] };
       try {
-        await fs.promises.writeFile(filePath, imgBuffer);
-      } catch (writeErr) {
-        console.warn('[AI Map Gen] Не удалось сохранить файл на диск, отдаем Data URL:', writeErr.message);
-        savedUrl = `data:image/png;base64,${imgBuffer.toString('base64')}`;
+        if (stdoutStr.trim()) {
+          meta = JSON.parse(stdoutStr.trim());
+        }
+      } catch (e) {
+        console.warn('[AI Map Gen] Не удалось распарсить метаданные стен:', e.message);
       }
 
-      console.log(`[AI Map Gen] Карта "${safeType}" успешно сгенерирована (${imgBuffer.length} байт)!`);
+      const savedUrl = `/uploads/${filename}`;
+      console.log(`[AI Map Gen] Карта "${safeType}" успешно сгенерирована (${meta.walls?.length || 0} стен)!`);
       res.json({
         ok: true,
         url: savedUrl,
         type: safeType,
         width: safeWidth,
         height: safeHeight,
+        walls: Array.isArray(meta.walls) ? meta.walls : [],
+        objects: Array.isArray(meta.objects) ? meta.objects : [],
         title: getMapTitleByType(safeType, safePrompt)
       });
     });
@@ -1845,6 +1849,25 @@ io.on('connection', (socket) => {
     saveRoom(currentRoom);
   });
 
+  socket.on('walls_batch_create', ({ walls = [], replace = true } = {}) => {
+    const room = getRoom(currentRoom);
+    if (!Array.isArray(room.walls) || replace) {
+      room.walls = [];
+    }
+    const baseTs = Date.now();
+    const created = (Array.isArray(walls) ? walls : []).map((w, idx) => ({
+      id: w.id || `wall-${baseTs}-${idx}-${Math.floor(Math.random() * 1000)}`,
+      x1: w.x1,
+      y1: w.y1,
+      x2: w.x2,
+      y2: w.y2,
+      coverType: w.coverType || 'total'
+    }));
+    room.walls.push(...created);
+    io.in(currentRoom).emit('walls_batch_created', { walls: room.walls });
+    saveRoom(currentRoom);
+  });
+
   // ---------------- Мебель и объекты (Objects / Furniture) ----------------
   socket.on('object_create', (objData) => {
     const room = getRoom(currentRoom);
@@ -1918,6 +1941,40 @@ io.on('connection', (socket) => {
     const room = getRoom(currentRoom);
     room.objects = [];
     io.in(currentRoom).emit('objects_cleared');
+    saveRoom(currentRoom);
+  });
+
+  socket.on('objects_batch_create', ({ objects = [], replace = true } = {}) => {
+    const room = getRoom(currentRoom);
+    if (!Array.isArray(room.objects) || replace) {
+      room.objects = [];
+    }
+    const gs = room.map?.gridSize || 50;
+    const baseTs = Date.now();
+    const created = (Array.isArray(objects) ? objects : []).map((objData, idx) => {
+      const wCells = objData.wCells || Math.max(1, Math.round((objData.width || gs) / gs));
+      const hCells = objData.hCells || Math.max(1, Math.round((objData.height || gs) / gs));
+      const col = objData.col !== undefined ? objData.col : Math.round((objData.x || 100) / gs);
+      const row = objData.row !== undefined ? objData.row : Math.round((objData.y || 100) / gs);
+      return {
+        id: objData.id || `obj-${baseTs}-${idx}-${Math.floor(Math.random() * 1000)}`,
+        name: objData.name || 'Объект',
+        col,
+        row,
+        x: col * gs,
+        y: row * gs,
+        wCells,
+        hCells,
+        width: wCells * gs,
+        height: hCells * gs,
+        coverType: objData.coverType || 'half',
+        color: objData.color || '#854d0e',
+        icon: objData.icon || '📦',
+        imageUrl: objData.imageUrl || ''
+      };
+    });
+    room.objects.push(...created);
+    io.in(currentRoom).emit('objects_batch_created', { objects: room.objects });
     saveRoom(currentRoom);
   });
 

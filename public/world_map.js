@@ -63,7 +63,8 @@
       particles: [],
       name: 'Отряд героев (👥)',
       pulseTime: 0,
-      enteredPoi: null
+      enteredPoi: null,
+      departingPoiId: null
     },
 
     // Точки интереса (POI)
@@ -978,6 +979,7 @@
 
   // Обновление положения отряда в цикле движения
   function updatePartyMovement() {
+    if (wmState.mode !== 'worldmap') return;
     const token = wmState.partyToken;
     if (token.targetX === null || token.targetY === null) {
       if (token.isMoving) {
@@ -1051,11 +1053,30 @@
   // 6. Проверка POI и Автоматический Переход на Боевую Карту
   // ==========================================================================
 
+  function findPoiAtParty(radius = 45) {
+    const token = wmState.partyToken;
+    for (const poi of wmState.pois) {
+      if (Math.hypot(token.x - poi.x, token.y - poi.y) <= radius) {
+        return poi;
+      }
+    }
+    return null;
+  }
+
   function checkPoiProximity() {
     const token = wmState.partyToken;
     const threshold = 32; // пикселей
 
+    // Если отряд сейчас выходит из POI — ждём пока отойдёт дальше 48px
+    if (token.departingPoiId) {
+      const depPoi = wmState.pois.find(p => p.id === token.departingPoiId);
+      if (!depPoi || Math.hypot(token.x - depPoi.x, token.y - depPoi.y) > 48) {
+        token.departingPoiId = null;
+      }
+    }
+
     for (const poi of wmState.pois) {
+      if (token.departingPoiId === poi.id) continue;
       const d = Math.hypot(token.x - poi.x, token.y - poi.y);
       if (d <= threshold) {
         if (token.enteredPoi !== poi.id) {
@@ -1127,6 +1148,9 @@
       case 'святилище':
       case 'храм':
         return 'temple';
+      case 'village':
+      case 'деревня':
+        return 'village';
       case 'city':
       case 'capital':
       case 'fortress':
@@ -1134,7 +1158,6 @@
       case 'город':
       case 'столица':
         return 'dungeon';
-      case 'village':
       case 'ruins':
       case 'forest':
       default:
@@ -1142,10 +1165,16 @@
     }
   }
 
-  function loadPoiBattlemap(poi) {
+  async function loadPoiBattlemap(poi) {
     const sock = getSocket();
 
-    // 1. Если у POI уже задан готовый URL тактической карты — используем его
+    // Очищаем стены и объекты предыдущей карты
+    if (sock) {
+      sock.emit('walls_clear');
+      sock.emit('objects_clear');
+    }
+
+    // 1. Если у POI уже задан готовый URL тактической карты — загружаем его (без автостен)
     if (poi.battlemapUrl) {
       if (sock) {
         sock.emit('map_update', {
@@ -1160,24 +1189,56 @@
       return;
     }
 
-    // 2. Иначе генерируем тактическую карту через движок из app.js
-    if (typeof window.generateClientSideDndMap === 'function') {
-      try {
-        const bmType = mapPoiTypeToBattlemapType(poi.battlemapType || poi.type);
-        const genData = window.generateClientSideDndMap(bmType, 2000, 1500, 50, poi.name);
-        if (genData && genData.url && sock) {
-          sock.emit('map_update', {
-            url: genData.url,
-            title: poi.name,
-            gridSize: 50,
-            gridColor: 'rgba(0, 0, 0, 0.35)',
-            gridEnabled: true,
-            snapToGrid: true
-          });
+    // 2. Иначе генерируем полноценную тактическую карту (сначала через Python backend, затем fallback на Canvas)
+    const bmType = mapPoiTypeToBattlemapType(poi.battlemapType || poi.type);
+    let genData = null;
+
+    try {
+      const resp = await fetch('/api/generate-map', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: bmType,
+          width: 2000,
+          height: 1500,
+          gridSize: 50,
+          seed: poi.battlemapSeed || undefined,
+          prompt: poi.name || ''
+        })
+      });
+      if (resp.ok) {
+        const json = await resp.json();
+        if (json && json.ok && json.url) {
+          genData = json;
         }
+      }
+    } catch (e) {
+      console.warn('[WorldMap] Серверная генерация POI недоступна, используем локальный генератор:', e);
+    }
+
+    if (!genData && typeof window.generateClientSideDndMap === 'function') {
+      try {
+        genData = window.generateClientSideDndMap(bmType, 2000, 1500, 50, poi.name);
       } catch (err) {
         console.warn('Локальная генерация карты завершилась:', err);
       }
+    }
+
+    if (genData && genData.url && sock) {
+      if (Array.isArray(genData.walls) && genData.walls.length > 0) {
+        sock.emit('walls_batch_create', { walls: genData.walls, replace: true });
+      }
+      if (Array.isArray(genData.objects) && genData.objects.length > 0) {
+        sock.emit('objects_batch_create', { objects: genData.objects, replace: true });
+      }
+      sock.emit('map_update', {
+        url: genData.url,
+        title: poi.name || genData.title,
+        gridSize: 50,
+        gridColor: 'rgba(255, 255, 255, 0.22)',
+        gridEnabled: true,
+        snapToGrid: true
+      });
     }
   }
 
@@ -1282,6 +1343,10 @@
   // ==========================================================================
 
   function openLassoWizard() {
+    if (typeof state !== 'undefined' && state.userRole !== 'dm') {
+      showNotificationToast('⛔ Разметка регионов доступна только Мастеру!');
+      return;
+    }
     wmState.activeTool = 'lasso';
     wmState.lasso.step = 'political';
     wmState.lasso.politicalDraft = [...wmState.layers.political.regions];
@@ -1424,6 +1489,10 @@
   // ==========================================================================
 
   function openPoiModal(coords) {
+    if (typeof state !== 'undefined' && state.userRole !== 'dm') {
+      showNotificationToast('⛔ Создание локаций (POI) доступно только Мастеру!');
+      return;
+    }
     wmState.pendingPoiCoords = coords;
     dom.poiNameInput.value = 'Забытая пещера';
     dom.poiTypeSelect.value = 'cave';
@@ -1934,9 +2003,11 @@
     // 1. Если клик по существующему POI
     if (wmState.hoveredPoi) {
       const poi = wmState.hoveredPoi;
-      // Отправляем отряд прямо к POI
+      const curStanding = findPoiAtParty(45);
+      // Отправляем отряд прямо к POI (если уже стоим в другом POI — помечаем его как покидаемый)
       wmState.partyToken.targetX = poi.x;
       wmState.partyToken.targetY = poi.y;
+      wmState.partyToken.departingPoiId = (curStanding && curStanding.id !== poi.id) ? curStanding.id : null;
       wmState.partyToken.enteredPoi = null;
       wmState.partyToken.isInitiator = true;
 
@@ -1956,7 +2027,7 @@
       return;
     }
 
-    // 2. Если активен инструмент создания POI
+    // 2. Если активен инструмент создания POI (только для DM)
     if (wmState.activeTool === 'poi') {
       openPoiModal(worldPos);
       return;
@@ -1964,8 +2035,10 @@
 
     // 3. Если инструмент перемещения отряда (Spore-style)
     if (wmState.activeTool === 'travel') {
+      const curStanding = findPoiAtParty(45);
       wmState.partyToken.targetX = worldPos.x;
       wmState.partyToken.targetY = worldPos.y;
+      wmState.partyToken.departingPoiId = curStanding ? curStanding.id : null;
       wmState.partyToken.enteredPoi = null;
       wmState.partyToken.isInitiator = true;
 
