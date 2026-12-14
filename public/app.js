@@ -424,8 +424,8 @@ viewport.addEventListener('mousedown', (e) => {
 
   const worldPos = screenToWorld(e.clientX, e.clientY);
 
-  // Правая кнопка мыши: проверка клика по стене (контекстное меню разрушения)
-  if (e.button === 2) {
+  // Правая кнопка мыши: проверка клика по стене (контекстное меню разрушения — только для Мастера)
+  if (e.button === 2 && state.userRole === 'dm') {
     const clickedWall = findWallNear(worldPos.x, worldPos.y, 16);
     if (clickedWall) {
       e.preventDefault();
@@ -444,8 +444,8 @@ viewport.addEventListener('mousedown', (e) => {
 
   // Левая кнопка мыши
   if (e.button === 0) {
-    // В режиме стен: если кликнули по бейджу [✕] в центре стены или с зажатым Alt — удаляем стену
-    if (state.tool === 'wall' && !state.wallDrawing.isDrawing) {
+    // В режиме стен: если кликнули по бейджу [✕] в центре стены или с зажатым Alt — удаляем стену (только DM)
+    if (state.tool === 'wall' && state.userRole === 'dm' && !state.wallDrawing.isDrawing) {
       const clickedWall = findWallNear(worldPos.x, worldPos.y, 14);
       if (clickedWall) {
         const midX = (clickedWall.x1 + clickedWall.x2) / 2;
@@ -499,8 +499,13 @@ viewport.addEventListener('mousedown', (e) => {
       return;
     }
 
-    // 3. Инструмент: Постройка стен (отрезок, кривая, прямоугольник, круг)
+    // 3. Инструмент: Постройка стен (только Мастер)
     if (state.tool === 'wall') {
+      if (state.userRole !== 'dm') {
+        showToast('⛔ Управлять стенами может только Мастер!', 'warning');
+        setTool('select');
+        return;
+      }
       const pt = (state.wallDrawing.snap && state.map.snapToGrid)
         ? snapToGridPoint(worldPos.x, worldPos.y)
         : { x: Math.round(worldPos.x), y: Math.round(worldPos.y) };
@@ -594,6 +599,7 @@ viewport.addEventListener('mousedown', (e) => {
 });
 
 viewport.addEventListener('contextmenu', (e) => {
+  if (state.userRole !== 'dm') return;
   const worldPos = screenToWorld(e.clientX, e.clientY);
   const clickedWall = findWallNear(worldPos.x, worldPos.y, 16);
   if (clickedWall) {
@@ -2213,9 +2219,9 @@ window.addEventListener('keydown', (e) => {
   if (key === 'V') setTool('select');
   if (key === 'R') setTool('ruler');
   if (key === 'C') setTool('weapon');
-  if (key === 'W') setTool('wall');
-  if (key === 'O') setTool('object');
-  if (key === 'I') setTool('inpaint');
+  if (key === 'W' && state.userRole === 'dm') setTool('wall');
+  if (key === 'O' && state.userRole === 'dm') setTool('object');
+  if (key === 'I' && state.userRole === 'dm') setTool('inpaint');
   if (key === 'P') setTool('ping');
   if (key === 'D') setTool('draw');
   if (key === 'F') setTool('fx');
@@ -2327,11 +2333,12 @@ function updateWallsSummaryList() {
     const cells = (lenPx / state.map.gridSize).toFixed(1);
     const feet = Math.round(cells * state.map.feetPerCell);
 
+    const isDm = state.userRole === 'dm';
     const item = document.createElement('div');
     item.className = 'summary-item';
     item.innerHTML = `
       <span>🧱 <strong>Стена #${idx + 1}</strong> (${feet} ft / ${cells} кл.)</span>
-      <button class="del-btn" title="Сломать / удалить эту стену">✕</button>
+      ${isDm ? '<button class="del-btn" title="Сломать / удалить эту стену">✕</button>' : ''}
     `;
 
     item.addEventListener('mouseenter', () => {
@@ -2345,10 +2352,13 @@ function updateWallsSummaryList() {
       }
     });
 
-    item.querySelector('.del-btn').addEventListener('click', (e) => {
-      e.stopPropagation();
-      socket.emit('wall_delete', wall.id);
-    });
+    const delBtn = item.querySelector('.del-btn');
+    if (delBtn) {
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        socket.emit('wall_delete', wall.id);
+      });
+    }
 
     wallsSummaryList.appendChild(item);
   });
@@ -4293,6 +4303,7 @@ function showObjectContextMenu(clientX, clientY, objId) {
 }
 
 function showWallContextMenu(clientX, clientY, wallId) {
+  if (state.userRole !== 'dm') return;
   hideContextMenus();
   state.contextWallId = wallId;
   const wall = state.walls.find((w) => w.id === wallId);
@@ -5124,6 +5135,7 @@ function finishJoiningSession(res) {
     const pNameInput = document.getElementById('player-name');
     if (pNameInput) pNameInput.value = state.playerName || 'Игрок';
   }
+  updateWallsSummaryList();
 }
 
 // При подключении к серверу обновляем статус комнаты

@@ -1816,9 +1816,19 @@ io.on('connection', (socket) => {
     saveRoom(currentRoom);
   });
 
-  // ---------------- Стены (Walls) ----------------
+  // ---------------- Стены (Walls — только Мастер) ----------------
+  const requireDmForWalls = (room) => {
+    const isDm = room.dmSocketId === socket.id || userRole === 'dm';
+    if (!isDm) {
+      socket.emit('move_rejected', { reason: '⛔ Изменять или разрушать стены может только Мастер!' });
+      return false;
+    }
+    return true;
+  };
+
   socket.on('wall_create', (wallData) => {
     const room = getRoom(currentRoom);
+    if (!requireDmForWalls(room)) return;
     const newWall = {
       id: `wall-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       x1: wallData.x1,
@@ -1835,6 +1845,7 @@ io.on('connection', (socket) => {
 
   socket.on('wall_delete', (wallId) => {
     const room = getRoom(currentRoom);
+    if (!requireDmForWalls(room)) return;
     if (room.walls) {
       room.walls = room.walls.filter((w) => w.id !== wallId);
     }
@@ -1844,6 +1855,7 @@ io.on('connection', (socket) => {
 
   socket.on('walls_clear', () => {
     const room = getRoom(currentRoom);
+    if (!requireDmForWalls(room)) return;
     room.walls = [];
     io.in(currentRoom).emit('walls_cleared');
     saveRoom(currentRoom);
@@ -1851,6 +1863,7 @@ io.on('connection', (socket) => {
 
   socket.on('walls_batch_create', ({ walls = [], replace = true } = {}) => {
     const room = getRoom(currentRoom);
+    if (!requireDmForWalls(room)) return;
     if (!Array.isArray(room.walls) || replace) {
       room.walls = [];
     }
