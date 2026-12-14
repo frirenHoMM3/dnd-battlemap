@@ -76,10 +76,13 @@ const state = {
 
   wallDrawing: {
     isDrawing: false,
+    mode: 'line', // 'line' | 'freehand' | 'rect' | 'circle'
+    snap: true,
     startX: 0,
     startY: 0,
     currentX: 0,
-    currentY: 0
+    currentY: 0,
+    points: []
   },
 
   inpaintSelection: {
@@ -496,31 +499,43 @@ viewport.addEventListener('mousedown', (e) => {
       return;
     }
 
-    // 3. Инструмент: Постройка стены линиями
+    // 3. Инструмент: Постройка стен (отрезок, кривая, прямоугольник, круг)
     if (state.tool === 'wall') {
-      const pt = state.map.snapToGrid ? snapToGridPoint(worldPos.x, worldPos.y) : worldPos;
+      const pt = (state.wallDrawing.snap && state.map.snapToGrid)
+        ? snapToGridPoint(worldPos.x, worldPos.y)
+        : { x: Math.round(worldPos.x), y: Math.round(worldPos.y) };
+      const mode = state.wallDrawing.mode || 'line';
 
-      if (!state.wallDrawing.isDrawing) {
+      if (mode === 'line') {
+        if (!state.wallDrawing.isDrawing) {
+          state.wallDrawing.isDrawing = true;
+          state.wallDrawing.startX = pt.x;
+          state.wallDrawing.startY = pt.y;
+          state.wallDrawing.currentX = pt.x;
+          state.wallDrawing.currentY = pt.y;
+        } else {
+          const dx = pt.x - state.wallDrawing.startX;
+          const dy = pt.y - state.wallDrawing.startY;
+          if (Math.hypot(dx, dy) > 10) {
+            socket.emit('wall_create', {
+              x1: state.wallDrawing.startX,
+              y1: state.wallDrawing.startY,
+              x2: pt.x,
+              y2: pt.y,
+              coverType: 'total'
+            });
+          }
+          state.wallDrawing.isDrawing = false;
+          clearEffectsCanvas();
+        }
+      } else {
         state.wallDrawing.isDrawing = true;
         state.wallDrawing.startX = pt.x;
         state.wallDrawing.startY = pt.y;
         state.wallDrawing.currentX = pt.x;
         state.wallDrawing.currentY = pt.y;
-      } else {
-        // Завершаем сегмент стены
-        const dx = pt.x - state.wallDrawing.startX;
-        const dy = pt.y - state.wallDrawing.startY;
-        if (Math.hypot(dx, dy) > 10) {
-          socket.emit('wall_create', {
-            x1: state.wallDrawing.startX,
-            y1: state.wallDrawing.startY,
-            x2: pt.x,
-            y2: pt.y,
-            coverType: 'total'
-          });
-        }
-        state.wallDrawing.isDrawing = false;
-        clearEffectsCanvas();
+        state.wallDrawing.points = mode === 'freehand' ? [{ x: pt.x, y: pt.y }] : [];
+        drawWallPreview();
       }
       return;
     }
@@ -616,9 +631,18 @@ window.addEventListener('mousemove', (e) => {
 
   // Отрисовка превью стены
   if (state.wallDrawing.isDrawing) {
-    const pt = state.map.snapToGrid ? snapToGridPoint(worldPos.x, worldPos.y) : worldPos;
+    const mode = state.wallDrawing.mode || 'line';
+    const useSnap = state.wallDrawing.snap && state.map.snapToGrid && mode !== 'freehand';
+    const pt = useSnap ? snapToGridPoint(worldPos.x, worldPos.y) : { x: Math.round(worldPos.x), y: Math.round(worldPos.y) };
     state.wallDrawing.currentX = pt.x;
     state.wallDrawing.currentY = pt.y;
+    if (mode === 'freehand') {
+      const pts = state.wallDrawing.points;
+      const last = pts[pts.length - 1];
+      if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 26) {
+        pts.push({ x: pt.x, y: pt.y });
+      }
+    }
     drawWallPreview();
     return;
   }
@@ -650,8 +674,11 @@ window.addEventListener('mousemove', (e) => {
 
     const token = state.tokens.find((t) => t.id === state.draggingTokenId);
     if (token) {
-      // Проверка столкновения со стенами
-      if (state.collisionEnabled) {
+      const isCombatActiveNow = state.combat && state.combat.active && !state.combat.isPaused;
+      const dmBypassWalls = state.userRole === 'dm' && !isCombatActiveNow;
+
+      // Проверка столкновения со стенами (до начала боя или на паузе Мастер может свободно переносить токены сквозь стены)
+      if (state.collisionEnabled && !dmBypassWalls) {
         const tokenSizePx = (token.size || 1) * state.map.gridSize;
         const oldCenter = { x: state.tokenOriginalPos.x + tokenSizePx / 2, y: state.tokenOriginalPos.y + tokenSizePx / 2 };
         const newCenter = { x: targetX + tokenSizePx / 2, y: targetY + tokenSizePx / 2 };
@@ -734,6 +761,56 @@ window.addEventListener('mouseup', () => {
   if (state.ruler.active) {
     state.ruler.active = false;
     clearEffectsCanvas();
+  }
+
+  if (state.wallDrawing.isDrawing && state.wallDrawing.mode && state.wallDrawing.mode !== 'line') {
+    const mode = state.wallDrawing.mode;
+    const { startX, startY, currentX, currentY, points } = state.wallDrawing;
+    state.wallDrawing.isDrawing = false;
+    clearEffectsCanvas();
+
+    const newWalls = [];
+    if (mode === 'freehand' && Array.isArray(points) && points.length >= 2) {
+      for (let i = 1; i < points.length; i++) {
+        if (Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y) >= 8) {
+          newWalls.push({ x1: points[i - 1].x, y1: points[i - 1].y, x2: points[i].x, y2: points[i].y, coverType: 'total' });
+        }
+      }
+    } else if (mode === 'rect') {
+      const minX = Math.min(startX, currentX);
+      const maxX = Math.max(startX, currentX);
+      const minY = Math.min(startY, currentY);
+      const maxY = Math.max(startY, currentY);
+      if (maxX - minX >= 15 && maxY - minY >= 15) {
+        newWalls.push(
+          { x1: minX, y1: minY, x2: maxX, y2: minY, coverType: 'total' },
+          { x1: maxX, y1: minY, x2: maxX, y2: maxY, coverType: 'total' },
+          { x1: maxX, y1: maxY, x2: minX, y2: maxY, coverType: 'total' },
+          { x1: minX, y1: maxY, x2: minX, y2: minY, coverType: 'total' }
+        );
+      }
+    } else if (mode === 'circle') {
+      const r = Math.hypot(currentX - startX, currentY - startY);
+      if (r >= 20) {
+        const segs = 16;
+        for (let i = 0; i < segs; i++) {
+          const a1 = (i / segs) * Math.PI * 2;
+          const a2 = ((i + 1) / segs) * Math.PI * 2;
+          newWalls.push({
+            x1: Math.round(startX + Math.cos(a1) * r),
+            y1: Math.round(startY + Math.sin(a1) * r),
+            x2: Math.round(startX + Math.cos(a2) * r),
+            y2: Math.round(startY + Math.sin(a2) * r),
+            coverType: 'total'
+          });
+        }
+      }
+    }
+
+    state.wallDrawing.points = [];
+    if (newWalls.length > 0) {
+      socket.emit('walls_batch_create', { walls: newWalls, replace: false });
+    }
   }
 
   if (state.inpaintSelection.active) {
@@ -1528,22 +1605,44 @@ function drawRuler() {
 // Превью создания стены
 function drawWallPreview() {
   clearEffectsCanvas();
-  const { startX, startY, currentX, currentY } = state.wallDrawing;
+  const { mode = 'line', startX, startY, currentX, currentY, points } = state.wallDrawing;
 
-  fxCtx.beginPath();
+  fxCtx.save();
   fxCtx.strokeStyle = '#ef4444';
   fxCtx.lineWidth = 5;
   fxCtx.setLineDash([6, 6]);
-  fxCtx.moveTo(startX, startY);
-  fxCtx.lineTo(currentX, currentY);
-  fxCtx.stroke();
-  fxCtx.setLineDash([]);
+  fxCtx.beginPath();
 
+  if (mode === 'freehand' && Array.isArray(points) && points.length > 0) {
+    fxCtx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) {
+      fxCtx.lineTo(points[i].x, points[i].y);
+    }
+    fxCtx.lineTo(currentX, currentY);
+    fxCtx.stroke();
+  } else if (mode === 'rect') {
+    const x = Math.min(startX, currentX);
+    const y = Math.min(startY, currentY);
+    const w = Math.abs(currentX - startX);
+    const h = Math.abs(currentY - startY);
+    fxCtx.strokeRect(x, y, w, h);
+  } else if (mode === 'circle') {
+    const r = Math.hypot(currentX - startX, currentY - startY);
+    fxCtx.arc(startX, startY, r, 0, Math.PI * 2);
+    fxCtx.stroke();
+  } else {
+    fxCtx.moveTo(startX, startY);
+    fxCtx.lineTo(currentX, currentY);
+    fxCtx.stroke();
+  }
+
+  fxCtx.setLineDash([]);
   fxCtx.fillStyle = '#ef4444';
   fxCtx.beginPath();
   fxCtx.arc(startX, startY, 5, 0, Math.PI * 2);
   fxCtx.arc(currentX, currentY, 5, 0, Math.PI * 2);
   fxCtx.fill();
+  fxCtx.restore();
 }
 
 function clearEffectsCanvas() {
@@ -2010,8 +2109,10 @@ function setTool(toolName) {
   if (toolName === 'inpaint') viewport.classList.add('tool-inpaint');
   if (toolName === 'draw' || toolName === 'fx') viewport.classList.add('tool-ruler');
 
+  const wallSub = document.getElementById('wall-subtoolbar');
   const drawSub = document.getElementById('draw-subtoolbar');
   const fxSub = document.getElementById('fx-subtoolbar');
+  if (wallSub) wallSub.classList.toggle('hidden', toolName !== 'wall');
   if (drawSub) drawSub.classList.toggle('hidden', toolName !== 'draw');
   if (fxSub) fxSub.classList.toggle('hidden', toolName !== 'fx');
 
@@ -2043,6 +2144,52 @@ function setTool(toolName) {
 document.querySelectorAll('.tool-btn').forEach((btn) => {
   btn.addEventListener('click', () => setTool(btn.dataset.tool));
 });
+
+// Подпанель инструмента стен (отрезок, кривая, прямоугольник, круг, привязка к сетке)
+const WALL_MODE_HINTS = {
+  line: 'Клик-клик по точкам',
+  freehand: 'Зажмите ЛКМ и ведите кривую стену',
+  rect: 'Зажмите и растяните комнату (4 стены)',
+  circle: 'Зажмите и растяните круглую стену'
+};
+
+document.querySelectorAll('#wall-subtoolbar [data-wall-mode]').forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    state.wallDrawing.mode = btn.dataset.wallMode;
+    state.wallDrawing.isDrawing = false;
+    state.wallDrawing.points = [];
+    clearEffectsCanvas();
+    document.querySelectorAll('#wall-subtoolbar [data-wall-mode]').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    const readout = document.getElementById('wall-mode-readout');
+    if (readout) {
+      readout.textContent = `${WALL_MODE_HINTS[state.wallDrawing.mode] || ''} (${state.wallDrawing.snap ? 'с сеткой' : 'свободно'})`;
+    }
+    setTool('wall');
+  });
+});
+
+const wallSnapCheck = document.getElementById('wall-snap-check');
+if (wallSnapCheck) {
+  wallSnapCheck.addEventListener('change', (e) => {
+    state.wallDrawing.snap = !!e.target.checked;
+    const readout = document.getElementById('wall-mode-readout');
+    if (readout) {
+      readout.textContent = `${WALL_MODE_HINTS[state.wallDrawing.mode] || ''} (${state.wallDrawing.snap ? 'с сеткой' : 'свободно'})`;
+    }
+  });
+}
+
+const btnWallClearQuick = document.getElementById('btn-wall-clear-quick');
+if (btnWallClearQuick) {
+  btnWallClearQuick.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (confirm('Удалить все стены на карте?')) {
+      socket.emit('walls_clear');
+    }
+  });
+}
 
 // Слушатель выбора оружия в выпадающем списке
 const weaponSelectEl = document.getElementById('weapon-select');
@@ -4034,8 +4181,9 @@ if (btnRunMapGen) {
 
       document.getElementById('map-url-input').value = data.url;
 
-      // Автоматически создаем стены для сгенерированной карты (при ручной загрузке стены создаются вручную)
-      if (Array.isArray(data.walls) && data.walls.length > 0) {
+      // Автоматически создаем стены для сгенерированной карты (если включено в настройках генератора)
+      const autoWallsEnabled = document.getElementById('gen-autowalls-check')?.checked !== false;
+      if (autoWallsEnabled && Array.isArray(data.walls) && data.walls.length > 0) {
         socket.emit('walls_batch_create', { walls: data.walls, replace: true });
       } else {
         state.walls = [];

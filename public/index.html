@@ -108,11 +108,27 @@
         </optgroup>
       </select>
     </div>
-    <button class="tool-btn dm-only-tool" data-tool="wall" title="Построение стен линиями (Горячая клавиша: W)">
-      <span class="icon">🧱</span>
-      <span class="label">Стены</span>
-      <span class="hotkey">W</span>
-    </button>
+    <div class="tool-flyout-wrap" id="wall-tool-wrap">
+      <button class="tool-btn dm-only-tool" data-tool="wall" id="btn-tool-wall" title="Построение стен: по точкам, свободно, прямоугольник, круг (Горячая клавиша: W)">
+        <span class="icon">🧱</span>
+        <span class="label">Стены</span>
+        <span class="hotkey">W</span>
+      </button>
+      <div class="tool-subbar hidden" id="wall-subtoolbar">
+        <div class="subbar-row">
+          <button type="button" class="subbar-btn active" data-wall-mode="line" title="Отрезок (клик-клик)">📍</button>
+          <button type="button" class="subbar-btn" data-wall-mode="freehand" title="Кривая / свободное рисование стены">〰️</button>
+          <button type="button" class="subbar-btn" data-wall-mode="rect" title="Прямоугольник (4 стены сразу)">⬜</button>
+          <button type="button" class="subbar-btn" data-wall-mode="circle" title="Круг / Овал (для пещер и башен)">⭕</button>
+          <label class="checkbox-label" style="display:inline-flex; align-items:center; gap:4px; font-size:11px; margin-left:4px; cursor:pointer;" title="Привязывать углы стен к клеткам сетки">
+            <input type="checkbox" id="wall-snap-check" checked>
+            <span>Сетка</span>
+          </label>
+          <button type="button" class="subbar-btn danger" id="btn-wall-clear-quick" title="Удалить все стены">🧹</button>
+        </div>
+        <div class="subbar-readout" id="wall-mode-readout">Клик-клик по точкам (с сеткой)</div>
+      </div>
+    </div>
     <button class="tool-btn dm-only-tool" data-tool="object" title="Размещение мебели и укрытий (Горячая клавиша: O)">
       <span class="icon">🛡️</span>
       <span class="label">Мебель</span>
@@ -969,6 +985,10 @@
               <span class="gen-spinner" id="gen-spinner" style="display:none;">⏳</span>
               <span id="gen-btn-text">🎲 Сгенерировать карту на ПК</span>
             </button>
+            <label class="checkbox-label" style="display:inline-flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
+              <input type="checkbox" id="gen-autowalls-check" checked>
+              <span>🧱 Автоматически расставлять стены</span>
+            </label>
             <div class="gen-status-msg" id="gen-status-msg"></div>
           </div>
         </div>
