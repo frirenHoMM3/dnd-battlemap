@@ -76,7 +76,7 @@ const state = {
 
   wallDrawing: {
     isDrawing: false,
-    mode: 'line', // 'line' | 'freehand' | 'rect' | 'circle'
+    mode: 'line', // 'line' | 'edit' | 'freehand' | 'rect' | 'circle'
     snap: true,
     startX: 0,
     startY: 0,
@@ -84,6 +84,21 @@ const state = {
     currentY: 0,
     points: []
   },
+
+  wallVertexDrag: {
+    active: false,
+    pending: false,
+    startTool: 'wall',
+    startClientX: 0,
+    startClientY: 0,
+    origX: 0,
+    origY: 0,
+    currentX: 0,
+    currentY: 0,
+    targets: []
+  },
+  hoveredWallVertex: null,
+  wallSnapTarget: null,
 
   inpaintSelection: {
     active: false,
@@ -376,6 +391,35 @@ function drawWalls() {
       wallsCtx.strokeRect(wall.x2 - 6, wall.y2 - 6, 12, 12);
     });
   }
+
+  // Подсветка угла стены при наведении Мастера (доступно в режимах 'wall' и 'select')
+  if (state.userRole === 'dm' && state.hoveredWallVertex && (state.tool === 'wall' || state.tool === 'select')) {
+    const hv = state.hoveredWallVertex;
+    wallsCtx.save();
+    wallsCtx.beginPath();
+    wallsCtx.arc(hv.x, hv.y, 7, 0, Math.PI * 2);
+    wallsCtx.fillStyle = '#fbbf24';
+    wallsCtx.fill();
+    wallsCtx.lineWidth = 2;
+    wallsCtx.strokeStyle = '#ffffff';
+    wallsCtx.stroke();
+    wallsCtx.strokeStyle = '#f59e0b';
+    wallsCtx.lineWidth = 1.5;
+    wallsCtx.strokeRect(hv.x - 9, hv.y - 9, 18, 18);
+    wallsCtx.restore();
+  }
+
+  // Индикатор магнитного слияния угла с существующей точкой стены
+  if (state.wallVertexDrag.active && state.wallSnapTarget) {
+    const st = state.wallSnapTarget;
+    wallsCtx.save();
+    wallsCtx.beginPath();
+    wallsCtx.arc(st.x, st.y, 11, 0, Math.PI * 2);
+    wallsCtx.strokeStyle = '#22c55e';
+    wallsCtx.lineWidth = 2.5;
+    wallsCtx.stroke();
+    wallsCtx.restore();
+  }
 }
 
 // ---------------- Pan & Zoom Холста ----------------
@@ -418,6 +462,59 @@ function snapToGridPoint(x, y) {
   };
 }
 
+function getWallVertexSnapRadius() {
+  return Math.min(24, Math.max(12, 14 / (state.view.scale || 1)));
+}
+
+function findNearestWallVertex(x, y, maxDist = getWallVertexSnapRadius(), excludeTargets = null) {
+  let best = null;
+  let minDist = maxDist;
+  for (const wall of state.walls) {
+    const ends = [
+      { end: '1', vx: wall.x1, vy: wall.y1 },
+      { end: '2', vx: wall.x2, vy: wall.y2 }
+    ];
+    for (const item of ends) {
+      if (excludeTargets && excludeTargets.some((t) => t.wallId === wall.id && t.end === item.end)) {
+        continue;
+      }
+      const d = Math.hypot(x - item.vx, y - item.vy);
+      if (d <= minDist) {
+        minDist = d;
+        best = { x: item.vx, y: item.vy, dist: d };
+      }
+    }
+  }
+  return best;
+}
+
+function findWallVertexCluster(x, y, maxDist = getWallVertexSnapRadius()) {
+  const nearest = findNearestWallVertex(x, y, maxDist, null);
+  if (!nearest) return null;
+  const matches = [];
+  for (const wall of state.walls) {
+    if (Math.hypot(wall.x1 - nearest.x, wall.y1 - nearest.y) <= 1.5) {
+      matches.push({ wallId: wall.id, end: '1', origX: wall.x1, origY: wall.y1 });
+    }
+    if (Math.hypot(wall.x2 - nearest.x, wall.y2 - nearest.y) <= 1.5) {
+      matches.push({ wallId: wall.id, end: '2', origX: wall.x2, origY: wall.y2 });
+    }
+  }
+  return { x: nearest.x, y: nearest.y, dist: nearest.dist, matches };
+}
+
+function resolveWallPoint(x, y, { allowGridSnap = true, excludeTargets = null } = {}) {
+  const nearVertex = findNearestWallVertex(x, y, getWallVertexSnapRadius(), excludeTargets);
+  if (nearVertex) {
+    return { x: nearVertex.x, y: nearVertex.y, snappedToVertex: true };
+  }
+  if (allowGridSnap && state.wallDrawing.snap && state.map.snapToGrid) {
+    const snapped = snapToGridPoint(x, y);
+    return { x: snapped.x, y: snapped.y, snappedToVertex: false };
+  }
+  return { x: Math.round(x), y: Math.round(y), snappedToVertex: false };
+}
+
 // ---------------- Обработка Мыши на Холсте ----------------
 viewport.addEventListener('mousedown', (e) => {
   hideContextMenus();
@@ -447,11 +544,13 @@ viewport.addEventListener('mousedown', (e) => {
     // В режиме стен: если кликнули по бейджу [✕] в центре стены или с зажатым Alt — удаляем стену (только DM)
     if (state.tool === 'wall' && state.userRole === 'dm' && !state.wallDrawing.isDrawing) {
       const clickedWall = findWallNear(worldPos.x, worldPos.y, 14);
+      const vertexHit = findWallVertexCluster(worldPos.x, worldPos.y, getWallVertexSnapRadius());
       if (clickedWall) {
         const midX = (clickedWall.x1 + clickedWall.x2) / 2;
         const midY = (clickedWall.y1 + clickedWall.y2) / 2;
         const distToMid = Math.hypot(worldPos.x - midX, worldPos.y - midY);
-        if (distToMid <= 16 || e.altKey) {
+        const preferVertex = vertexHit && !e.altKey && (vertexHit.dist <= 10 || vertexHit.dist < distToMid);
+        if (!preferVertex && (distToMid <= 16 || e.altKey)) {
           socket.emit('wall_delete', clickedWall.id);
           state.hoveredWallId = null;
           drawWalls();
@@ -499,17 +598,53 @@ viewport.addEventListener('mousedown', (e) => {
       return;
     }
 
-    // 3. Инструмент: Постройка стен (только Мастер)
+    // 3. Инструмент: Постройка и редактирование углов стен (только Мастер)
     if (state.tool === 'wall') {
       if (state.userRole !== 'dm') {
         showToast('⛔ Управлять стенами может только Мастер!', 'warning');
         setTool('select');
         return;
       }
-      const pt = (state.wallDrawing.snap && state.map.snapToGrid)
-        ? snapToGridPoint(worldPos.x, worldPos.y)
-        : { x: Math.round(worldPos.x), y: Math.round(worldPos.y) };
       const mode = state.wallDrawing.mode || 'line';
+
+      if (!state.wallDrawing.isDrawing) {
+        const vertexHit = findWallVertexCluster(worldPos.x, worldPos.y, getWallVertexSnapRadius());
+        if (mode === 'edit') {
+          if (vertexHit) {
+            state.wallVertexDrag = {
+              active: true,
+              pending: false,
+              startTool: 'wall',
+              startClientX: e.clientX,
+              startClientY: e.clientY,
+              origX: vertexHit.x,
+              origY: vertexHit.y,
+              currentX: vertexHit.x,
+              currentY: vertexHit.y,
+              targets: vertexHit.matches
+            };
+            viewport.classList.add('grabbing');
+          }
+          return;
+        }
+        if (mode === 'line' && vertexHit) {
+          state.wallVertexDrag = {
+            active: false,
+            pending: true,
+            startTool: 'wall',
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            origX: vertexHit.x,
+            origY: vertexHit.y,
+            currentX: vertexHit.x,
+            currentY: vertexHit.y,
+            targets: vertexHit.matches
+          };
+          return;
+        }
+      }
+
+      const pt = resolveWallPoint(worldPos.x, worldPos.y, { allowGridSnap: mode !== 'freehand' });
 
       if (mode === 'line') {
         if (!state.wallDrawing.isDrawing) {
@@ -518,10 +653,12 @@ viewport.addEventListener('mousedown', (e) => {
           state.wallDrawing.startY = pt.y;
           state.wallDrawing.currentX = pt.x;
           state.wallDrawing.currentY = pt.y;
+          state.wallSnapTarget = pt.snappedToVertex ? { x: pt.x, y: pt.y } : null;
+          drawWallPreview();
         } else {
           const dx = pt.x - state.wallDrawing.startX;
           const dy = pt.y - state.wallDrawing.startY;
-          if (Math.hypot(dx, dy) > 10) {
+          if (Math.hypot(dx, dy) > 4) {
             socket.emit('wall_create', {
               x1: state.wallDrawing.startX,
               y1: state.wallDrawing.startY,
@@ -531,6 +668,7 @@ viewport.addEventListener('mousedown', (e) => {
             });
           }
           state.wallDrawing.isDrawing = false;
+          state.wallSnapTarget = null;
           clearEffectsCanvas();
         }
       } else {
@@ -539,6 +677,7 @@ viewport.addEventListener('mousedown', (e) => {
         state.wallDrawing.startY = pt.y;
         state.wallDrawing.currentX = pt.x;
         state.wallDrawing.currentY = pt.y;
+        state.wallSnapTarget = pt.snappedToVertex ? { x: pt.x, y: pt.y } : null;
         state.wallDrawing.points = mode === 'freehand' ? [{ x: pt.x, y: pt.y }] : [];
         drawWallPreview();
       }
@@ -589,10 +728,29 @@ viewport.addEventListener('mousedown', (e) => {
       return;
     }
 
-    // Клик на свободное поле в режиме 'select' — панорамирование
+    // Клик на свободное поле в режиме 'select': сначала проверяем угол стены для ДМ, иначе панорамирование
     const drawingsCvs = document.getElementById('drawings-canvas');
     const lightingCvs = document.getElementById('lighting-canvas');
     if (e.target === viewport || e.target === mapImg || e.target === gridCanvas || e.target === wallsCanvas || e.target === bgCanvas || e.target === effectsCanvas || e.target === drawingsCvs || e.target === lightingCvs) {
+      if (state.tool === 'select' && state.userRole === 'dm') {
+        const vertexHit = findWallVertexCluster(worldPos.x, worldPos.y, getWallVertexSnapRadius());
+        if (vertexHit) {
+          state.wallVertexDrag = {
+            active: true,
+            pending: false,
+            startTool: 'select',
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            origX: vertexHit.x,
+            origY: vertexHit.y,
+            currentX: vertexHit.x,
+            currentY: vertexHit.y,
+            targets: vertexHit.matches
+          };
+          viewport.classList.add('grabbing');
+          return;
+        }
+      }
       startPan(e.clientX, e.clientY);
     }
   }
@@ -635,13 +793,50 @@ window.addEventListener('mousemove', (e) => {
     return;
   }
 
+  // Перетаскивание угла (вершины) стены Мастером
+  if (state.wallVertexDrag.pending || state.wallVertexDrag.active) {
+    const vd = state.wallVertexDrag;
+    if (vd.pending) {
+      if (Math.hypot(e.clientX - vd.startClientX, e.clientY - vd.startClientY) < 5) {
+        return;
+      }
+      vd.pending = false;
+      vd.active = true;
+      viewport.classList.add('grabbing');
+    }
+
+    const pt = resolveWallPoint(worldPos.x, worldPos.y, {
+      allowGridSnap: !e.altKey,
+      excludeTargets: vd.targets
+    });
+    vd.currentX = pt.x;
+    vd.currentY = pt.y;
+    state.wallSnapTarget = pt.snappedToVertex ? { x: pt.x, y: pt.y } : null;
+    state.hoveredWallVertex = { x: pt.x, y: pt.y, matches: vd.targets };
+
+    for (const t of vd.targets) {
+      const wall = state.walls.find((w) => w.id === t.wallId);
+      if (!wall) continue;
+      if (t.end === '1') {
+        wall.x1 = pt.x;
+        wall.y1 = pt.y;
+      } else {
+        wall.x2 = pt.x;
+        wall.y2 = pt.y;
+      }
+    }
+    drawWalls();
+    if (window.VttLighting) window.VttLighting.requestRender();
+    return;
+  }
+
   // Отрисовка превью стены
   if (state.wallDrawing.isDrawing) {
     const mode = state.wallDrawing.mode || 'line';
-    const useSnap = state.wallDrawing.snap && state.map.snapToGrid && mode !== 'freehand';
-    const pt = useSnap ? snapToGridPoint(worldPos.x, worldPos.y) : { x: Math.round(worldPos.x), y: Math.round(worldPos.y) };
+    const pt = resolveWallPoint(worldPos.x, worldPos.y, { allowGridSnap: mode !== 'freehand' });
     state.wallDrawing.currentX = pt.x;
     state.wallDrawing.currentY = pt.y;
+    state.wallSnapTarget = pt.snappedToVertex ? { x: pt.x, y: pt.y } : null;
     if (mode === 'freehand') {
       const pts = state.wallDrawing.points;
       const last = pts[pts.length - 1];
@@ -744,16 +939,26 @@ window.addEventListener('mousemove', (e) => {
     return;
   }
 
-  // Подсветка стены при наведении курсора в режимах [W] или [V]
+  // Подсветка стены и её углов при наведении курсора в режимах [W] или [V]
   if (state.tool === 'wall' || state.tool === 'select') {
     const nearWall = findWallNear(worldPos.x, worldPos.y, 14);
     const newHoveredId = nearWall ? nearWall.id : null;
-    if (newHoveredId !== state.hoveredWallId) {
+    const canHoverVertex = state.userRole === 'dm' && !state.wallDrawing.isDrawing;
+    const nearVertex = canHoverVertex ? findWallVertexCluster(worldPos.x, worldPos.y, getWallVertexSnapRadius()) : null;
+    const prevVertex = state.hoveredWallVertex;
+    const vertexChanged = (!!nearVertex !== !!prevVertex) ||
+      (nearVertex && prevVertex && (nearVertex.x !== prevVertex.x || nearVertex.y !== prevVertex.y));
+
+    if (newHoveredId !== state.hoveredWallId || vertexChanged) {
       state.hoveredWallId = newHoveredId;
+      state.hoveredWallVertex = nearVertex;
+      viewport.classList.toggle('wall-vertex-hover', !!nearVertex);
       drawWalls();
     }
-  } else if (state.hoveredWallId) {
+  } else if (state.hoveredWallId || state.hoveredWallVertex) {
     state.hoveredWallId = null;
+    state.hoveredWallVertex = null;
+    viewport.classList.remove('wall-vertex-hover');
     drawWalls();
   }
 });
@@ -762,6 +967,53 @@ window.addEventListener('mouseup', () => {
   if (state.isPanning) {
     state.isPanning = false;
     viewport.classList.remove('grabbing');
+  }
+
+  if (state.wallVertexDrag.pending) {
+    const vd = state.wallVertexDrag;
+    vd.pending = false;
+    if (vd.startTool === 'wall' && (state.wallDrawing.mode || 'line') === 'line') {
+      state.wallDrawing.isDrawing = true;
+      state.wallDrawing.startX = vd.origX;
+      state.wallDrawing.startY = vd.origY;
+      state.wallDrawing.currentX = vd.origX;
+      state.wallDrawing.currentY = vd.origY;
+      state.wallSnapTarget = { x: vd.origX, y: vd.origY };
+      drawWallPreview();
+    }
+    vd.targets = [];
+  } else if (state.wallVertexDrag.active) {
+    const vd = state.wallVertexDrag;
+    vd.active = false;
+    viewport.classList.remove('grabbing');
+
+    const updates = [];
+    const removeIds = [];
+    for (const t of vd.targets) {
+      const wall = state.walls.find((w) => w.id === t.wallId);
+      if (!wall) continue;
+      if (Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1) < 4) {
+        removeIds.push(wall.id);
+      } else {
+        updates.push({ id: wall.id, end: t.end, x: vd.currentX, y: vd.currentY });
+      }
+    }
+
+    if (removeIds.length > 0) {
+      const rmSet = new Set(removeIds);
+      state.walls = state.walls.filter((w) => !rmSet.has(w.id));
+    }
+
+    const moved = vd.currentX !== vd.origX || vd.currentY !== vd.origY || removeIds.length > 0;
+    if (moved && (updates.length > 0 || removeIds.length > 0)) {
+      socket.emit('walls_vertex_move', { updates, removeIds });
+    }
+
+    vd.targets = [];
+    state.wallSnapTarget = null;
+    drawWalls();
+    updateWallsSummaryList();
+    if (window.VttLighting) window.VttLighting.requestRender();
   }
 
   if (state.ruler.active) {
@@ -777,6 +1029,11 @@ window.addEventListener('mouseup', () => {
 
     const newWalls = [];
     if (mode === 'freehand' && Array.isArray(points) && points.length >= 2) {
+      const lastIdx = points.length - 1;
+      const endSnap = findNearestWallVertex(points[lastIdx].x, points[lastIdx].y, getWallVertexSnapRadius(), null);
+      if (endSnap) {
+        points[lastIdx] = { x: endSnap.x, y: endSnap.y };
+      }
       for (let i = 1; i < points.length; i++) {
         if (Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y) >= 8) {
           newWalls.push({ x1: points[i - 1].x, y1: points[i - 1].y, x2: points[i].x, y2: points[i].y, coverType: 'total' });
@@ -814,6 +1071,7 @@ window.addEventListener('mouseup', () => {
     }
 
     state.wallDrawing.points = [];
+    state.wallSnapTarget = null;
     if (newWalls.length > 0) {
       socket.emit('walls_batch_create', { walls: newWalls, replace: false });
     }
@@ -1648,6 +1906,14 @@ function drawWallPreview() {
   fxCtx.arc(startX, startY, 5, 0, Math.PI * 2);
   fxCtx.arc(currentX, currentY, 5, 0, Math.PI * 2);
   fxCtx.fill();
+
+  if (state.wallSnapTarget) {
+    fxCtx.beginPath();
+    fxCtx.arc(state.wallSnapTarget.x, state.wallSnapTarget.y, 10, 0, Math.PI * 2);
+    fxCtx.strokeStyle = '#22c55e';
+    fxCtx.lineWidth = 2.5;
+    fxCtx.stroke();
+  }
   fxCtx.restore();
 }
 
@@ -1938,6 +2204,14 @@ socket.on('walls_batch_created', ({ walls }) => {
   if (window.VttLighting) window.VttLighting.requestRender();
 });
 
+socket.on('walls_updated', ({ walls }) => {
+  state.walls = Array.isArray(walls) ? walls : [];
+  state.hoveredWallId = null;
+  drawWalls();
+  updateWallsSummaryList();
+  if (window.VttLighting) window.VttLighting.requestRender();
+});
+
 socket.on('object_created', (newObj) => {
   state.objects.push(newObj);
   createObjectElement(newObj);
@@ -2137,13 +2411,15 @@ function setTool(toolName) {
   } else if (toolName === 'inpaint') {
     toolHintText.textContent = '🖌️ Зажмите ЛКМ и тяните прямоугольник для достройки комнаты нейросетью / генератором';
   } else if (toolName === 'wall') {
-    toolHintText.textContent = '🧱 Кликните точку начала стены, затем кликните точку окончания';
+    toolHintText.textContent = '🧱 Кликните точки стены (рядом с углом — объединит), или потяните за угол чтобы сдвинуть';
   } else if (toolName === 'ruler') {
     toolHintText.textContent = '📏 Зажмите мышь и тяните для измерения расстояния в футах';
   } else {
     toolHintText.textContent = 'Подсказка: [V] выбор, [W] стена, [I] достроить область, [C] атака оружием, [R] линейка, [P] пинг';
   }
 
+  state.hoveredWallVertex = null;
+  state.wallSnapTarget = null;
   drawWalls();
 }
 
@@ -2151,9 +2427,10 @@ document.querySelectorAll('.tool-btn').forEach((btn) => {
   btn.addEventListener('click', () => setTool(btn.dataset.tool));
 });
 
-// Подпанель инструмента стен (отрезок, кривая, прямоугольник, круг, привязка к сетке)
+// Подпанель инструмента стен (отрезок, углы, кривая, прямоугольник, круг, привязка к сетке)
 const WALL_MODE_HINTS = {
-  line: 'Клик-клик по точкам',
+  line: 'Клик-клик • Углы можно тянуть',
+  edit: 'Зажмите и перетащите угол стены',
   freehand: 'Зажмите ЛКМ и ведите кривую стену',
   rect: 'Зажмите и растяните комнату (4 стены)',
   circle: 'Зажмите и растяните круглую стену'
@@ -2226,7 +2503,27 @@ window.addEventListener('keydown', (e) => {
   if (key === 'D') setTool('draw');
   if (key === 'F') setTool('fx');
   if (key === 'ESCAPE') {
+    if (state.wallVertexDrag.active) {
+      for (const t of state.wallVertexDrag.targets) {
+        const wall = state.walls.find((w) => w.id === t.wallId);
+        if (!wall) continue;
+        if (t.end === '1') {
+          wall.x1 = t.origX;
+          wall.y1 = t.origY;
+        } else {
+          wall.x2 = t.origX;
+          wall.y2 = t.origY;
+        }
+      }
+      state.wallVertexDrag.active = false;
+      state.wallVertexDrag.targets = [];
+      viewport.classList.remove('grabbing');
+      drawWalls();
+      if (window.VttLighting) window.VttLighting.requestRender();
+    }
+    state.wallVertexDrag.pending = false;
     state.wallDrawing.isDrawing = false;
+    state.wallSnapTarget = null;
     state.inpaintSelection.active = false;
     clearEffectsCanvas();
     hideContextMenus();

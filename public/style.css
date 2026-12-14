@@ -232,10 +232,6 @@ body {
   cursor: grab;
 }
 
-#viewport.grabbing {
-  cursor: grabbing;
-}
-
 #viewport.tool-ruler,
 #viewport.tool-cover {
   cursor: crosshair;
@@ -243,6 +239,15 @@ body {
 
 #viewport.tool-wall {
   cursor: cell;
+}
+
+#viewport.wall-vertex-hover {
+  cursor: move;
+}
+
+#viewport.grabbing,
+#viewport.tool-wall.grabbing {
+  cursor: grabbing;
 }
 
 #viewport.tool-ping {

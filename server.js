@@ -1881,6 +1881,39 @@ io.on('connection', (socket) => {
     saveRoom(currentRoom);
   });
 
+  socket.on('walls_vertex_move', ({ updates = [], removeIds = [] } = {}) => {
+    const room = getRoom(currentRoom);
+    if (!requireDmForWalls(room)) return;
+    if (!Array.isArray(room.walls)) room.walls = [];
+
+    const updateList = Array.isArray(updates) ? updates : [];
+    const removeSet = new Set(Array.isArray(removeIds) ? removeIds : []);
+
+    for (const u of updateList) {
+      if (!u || !u.id || (u.end !== '1' && u.end !== '2')) continue;
+      const nx = Number(u.x);
+      const ny = Number(u.y);
+      if (!Number.isFinite(nx) || !Number.isFinite(ny)) continue;
+      const wall = room.walls.find((w) => w.id === u.id);
+      if (!wall) continue;
+      if (u.end === '1') {
+        wall.x1 = Math.round(nx);
+        wall.y1 = Math.round(ny);
+      } else {
+        wall.x2 = Math.round(nx);
+        wall.y2 = Math.round(ny);
+      }
+    }
+
+    room.walls = room.walls.filter((w) => {
+      if (removeSet.has(w.id)) return false;
+      return Math.hypot(w.x2 - w.x1, w.y2 - w.y1) >= 3;
+    });
+
+    io.in(currentRoom).emit('walls_updated', { walls: room.walls });
+    saveRoom(currentRoom);
+  });
+
   // ---------------- Мебель и объекты (Objects / Furniture) ----------------
   socket.on('object_create', (objData) => {
     const room = getRoom(currentRoom);
