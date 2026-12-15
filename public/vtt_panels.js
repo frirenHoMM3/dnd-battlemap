@@ -8,6 +8,8 @@
   const panelState = {
     scenes: [],
     activeSceneId: 'scene-1',
+    partySceneId: 'scene-1',
+    dmPreviewSceneId: 'scene-1',
     journal: [],
     compendium: { monsters: [], spells: [], items: [] },
     compCategory: 'monsters',
@@ -46,19 +48,29 @@
     list.innerHTML = '';
 
     const isDm = typeof state === 'undefined' || state.userRole === 'dm';
+    const currentViewId = isDm
+      ? (panelState.dmPreviewSceneId || panelState.activeSceneId)
+      : (panelState.partySceneId || panelState.activeSceneId);
+
     (panelState.scenes || []).forEach((sc) => {
-      const isActive = sc.id === panelState.activeSceneId;
+      const isViewing = sc.id === currentViewId;
+      const isPartyHere = sc.id === (panelState.partySceneId || panelState.activeSceneId);
       const card = document.createElement('div');
-      card.className = `scene-card ${isActive ? 'active' : ''}`;
+      card.className = `scene-card ${isViewing ? 'active' : ''}`;
       card.innerHTML = `
         <div class="scene-card-top">
           <span class="scene-card-name" title="${escapeHtml(sc.name)}">${escapeHtml(sc.name)}</span>
         </div>
-        ${isActive ? '<span class="scene-ribbon">🚩 Активная сцена</span>' : '<span class="journal-item-meta">Клик для перехода</span>'}
+        <div class="scene-badges-row">
+          ${isViewing ? '<span class="scene-ribbon">👁️ Вы здесь</span>' : ''}
+          ${isPartyHere ? '<span class="scene-ribbon scene-ribbon-party">⚔️ Игроки здесь</span>' : ''}
+          ${!isViewing && !isPartyHere ? '<span class="journal-item-meta">Клик — открыть только для DM</span>' : ''}
+        </div>
         ${isDm ? `
           <div class="scene-card-actions">
+            ${!isPartyHere ? '<button type="button" class="scene-mini-btn scene-deploy-btn" data-action="deploy" title="Перенести игроков на эту сцену">🚀</button>' : ''}
             <button type="button" class="scene-mini-btn" data-action="rename" title="Переименовать">✏️</button>
-            ${!isActive && panelState.scenes.length > 1 ? '<button type="button" class="scene-mini-btn" data-action="delete" title="Удалить">🗑️</button>' : ''}
+            ${!isPartyHere && panelState.scenes.length > 1 ? '<button type="button" class="scene-mini-btn" data-action="delete" title="Удалить">🗑️</button>' : ''}
           </div>
         ` : ''}
       `;
@@ -68,7 +80,11 @@
         if (actionBtn) {
           e.stopPropagation();
           const act = actionBtn.dataset.action;
-          if (act === 'rename') {
+          if (act === 'deploy') {
+            if (window.socket) {
+              window.socket.emit('scene_deploy_party', { roomId: getRoomId(), sceneId: sc.id });
+            }
+          } else if (act === 'rename') {
             const nextName = window.prompt('Новое название сцены:', sc.name);
             if (nextName && nextName.trim() && window.socket) {
               window.socket.emit('scene_rename', { roomId: getRoomId(), sceneId: sc.id, name: nextName.trim() });
@@ -85,7 +101,7 @@
           if (typeof showToast === 'function') showToast('Переключать сцены может только Мастер!', 'warning');
           return;
         }
-        if (!isActive && window.socket) {
+        if (!isViewing && window.socket) {
           window.socket.emit('scene_switch', { roomId: getRoomId(), sceneId: sc.id });
         }
       });
@@ -849,7 +865,11 @@
     if (!roomData) return;
     if (Array.isArray(roomData.scenes)) {
       panelState.scenes = roomData.scenes;
-      if (roomData.activeSceneId) panelState.activeSceneId = roomData.activeSceneId;
+      if (roomData.viewingSceneId || roomData.activeSceneId) {
+        panelState.activeSceneId = roomData.viewingSceneId || roomData.activeSceneId;
+      }
+      if (roomData.partySceneId) panelState.partySceneId = roomData.partySceneId;
+      if (roomData.dmPreviewSceneId) panelState.dmPreviewSceneId = roomData.dmPreviewSceneId;
       renderScenes();
     }
     if (Array.isArray(roomData.journal)) {
@@ -868,16 +888,29 @@
     setupCompendiumControls();
     setupJukeboxControls();
 
+    const btnDeployParty = document.getElementById('btn-scene-deploy-party');
+    if (btnDeployParty) {
+      btnDeployParty.addEventListener('click', () => {
+        if (!window.socket) return;
+        const targetId = panelState.dmPreviewSceneId || panelState.activeSceneId;
+        window.socket.emit('scene_deploy_party', { roomId: getRoomId(), sceneId: targetId });
+      });
+    }
+
     if (window.socket) {
       window.socket.on('init_state', syncFromState);
-      window.socket.on('scene_list_updated', ({ scenes, activeSceneId }) => {
+      window.socket.on('scene_list_updated', ({ scenes, activeSceneId, partySceneId, dmPreviewSceneId }) => {
         if (Array.isArray(scenes)) panelState.scenes = scenes;
         if (activeSceneId) panelState.activeSceneId = activeSceneId;
+        if (partySceneId) panelState.partySceneId = partySceneId;
+        if (dmPreviewSceneId) panelState.dmPreviewSceneId = dmPreviewSceneId;
         renderScenes();
       });
-      window.socket.on('scene_switched', ({ activeSceneId, scenes }) => {
+      window.socket.on('scene_switched', ({ activeSceneId, viewingSceneId, partySceneId, dmPreviewSceneId, scenes }) => {
         if (Array.isArray(scenes)) panelState.scenes = scenes;
-        if (activeSceneId) panelState.activeSceneId = activeSceneId;
+        if (viewingSceneId || activeSceneId) panelState.activeSceneId = viewingSceneId || activeSceneId;
+        if (partySceneId) panelState.partySceneId = partySceneId;
+        if (dmPreviewSceneId) panelState.dmPreviewSceneId = dmPreviewSceneId;
         if (window.VttLighting) window.VttLighting.resetExploredMemory();
         renderScenes();
       });

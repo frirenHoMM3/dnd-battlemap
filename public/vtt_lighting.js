@@ -7,6 +7,7 @@
 
   const lightingState = {
     enabled: false,
+    ambientLight: 'bright', // 'bright' | 'dim' | 'dark'
     globalDarkness: 0.85,
     explorerMode: true,
     dmSeeAll: true,
@@ -37,17 +38,27 @@
     ctx.clearRect(0, 0, lightingState.exploredCanvas.width, lightingState.exploredCanvas.height);
   }
 
-  function getOccluderSegments() {
+  function getOccluderSegments(viewerElevationFt = 0) {
     const segments = [];
     if (typeof state === 'undefined') return segments;
 
+    const footFt = Number(viewerElevationFt) || 0;
+    const eyeFt = footFt + 5;
+
     (state.walls || []).forEach((w) => {
-      segments.push({ x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 });
+      const baseFt = Number(w.elevationFt) || 0;
+      const topFt = baseFt + (Number(w.heightFt) || 10);
+      if (baseFt <= eyeFt && topFt > footFt) {
+        segments.push({ x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 });
+      }
     });
 
     const gs = state.map?.gridSize || 50;
     (state.objects || []).forEach((obj) => {
       if (obj.coverType !== 'total') return;
+      const baseFt = Number(obj.elevationFt) || 0;
+      const topFt = baseFt + (Number(obj.heightFt) || 10);
+      if (!(baseFt <= eyeFt && topFt > footFt)) return;
       const w = obj.width || (obj.wCells ? obj.wCells * gs : gs);
       const h = obj.height || (obj.hCells ? obj.hCells * gs : gs);
       const x1 = obj.x;
@@ -58,6 +69,29 @@
       segments.push({ x1: x2, y1, x2, y2 });
       segments.push({ x1: x2, y1: y2, x2: x1, y2 });
       segments.push({ x1, y1: y2, x2: x1, y2: y1 });
+    });
+
+    // 3D-блоки, пересекающие уровень глаз наблюдателя, тоже блокируют линию обзора
+    (state.blocks3d || []).forEach((b) => {
+      if (b.blocksVision === false) return;
+      const baseFt = Number(b.zFt) || 0;
+      const topFt = baseFt + (Number(b.hFt) || 10);
+      if (!(baseFt <= eyeFt && topFt > footFt)) return;
+      const hw = (Number(b.wPx) || 100) / 2;
+      const hd = (Number(b.dPx) || 100) / 2;
+      const cos = Math.cos(Number(b.rotY) || 0);
+      const sin = Math.sin(Number(b.rotY) || 0);
+      const corners = [
+        [-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]
+      ].map(([lx, ly]) => ({
+        x: b.x + lx * cos - ly * sin,
+        y: b.y + lx * sin + ly * cos
+      }));
+      for (let i = 0; i < 4; i++) {
+        const c1 = corners[i];
+        const c2 = corners[(i + 1) % 4];
+        segments.push({ x1: c1.x, y1: c1.y, x2: c2.x, y2: c2.y });
+      }
     });
 
     return segments;
@@ -171,29 +205,50 @@
     return inside;
   }
 
+  function isTokenVisibleToPlayer(t, livePolygons = lightingState.lastPolygons) {
+    if (typeof state === 'undefined' || !t) return true;
+    const isDm = state.userRole === 'dm';
+    if (isDm) return true;
+    // Засада / скрытность: игрок не видит скрытый токен даже на свету
+    if (t.hidden && !t.isPlayerToken) return false;
+    if (!lightingState.enabled || t.isPlayerToken) return true;
+
+    const gs = state.map?.gridSize || 50;
+    const sizePx = (t.size || 1) * gs;
+    const cx = t.x + sizePx / 2;
+    const cy = t.y + sizePx / 2;
+    const tElev = Number(t.elevationFt) || 0;
+
+    return (livePolygons || []).some((p) => {
+      // Если существо летит заметно выше стен/земли (например дракон в небе), проверяем радиус/уровень
+      const d = Math.hypot(cx - p.ox, cy - p.oy);
+      if (d > p.radiusPx) return false;
+      // На уровне земли/стен проверяем полигон прямой видимости
+      const pElev = Number(p.elevationFt) || 0;
+      if (tElev >= pElev + 15) {
+        // Высоко летящая цель видна над обычными стенами, если в радиусе видимости
+        return true;
+      }
+      return pointInPolygon(cx, cy, p.points);
+    });
+  }
+
   function updateTokenVisibility(livePolygons) {
     if (typeof state === 'undefined') return;
-    const gs = state.map?.gridSize || 50;
     const isDm = state.userRole === 'dm';
 
     (state.tokens || []).forEach((t) => {
       const el = document.querySelector(`[data-token-id="${t.id}"]`);
       if (!el) return;
 
-      if (!lightingState.enabled || isDm || t.isPlayerToken) {
-        el.style.opacity = '';
+      if (isDm) {
+        el.style.opacity = t.hidden ? '0.52' : '';
         el.style.pointerEvents = '';
+        el.classList.toggle('token-hidden-dm', !!t.hidden);
         return;
       }
 
-      const sizePx = (t.size || 1) * gs;
-      const cx = t.x + sizePx / 2;
-      const cy = t.y + sizePx / 2;
-      const visible = livePolygons.some((p) => {
-        const d = Math.hypot(cx - p.ox, cy - p.oy);
-        return d <= p.radiusPx && pointInPolygon(cx, cy, p.points);
-      });
-
+      const visible = isTokenVisibleToPlayer(t, livePolygons);
       el.style.opacity = visible ? '' : '0';
       el.style.pointerEvents = visible ? '' : 'none';
     });
@@ -225,7 +280,8 @@
       resetExploredMemory();
     }
 
-    const segments = getOccluderSegments();
+    const ambient = lightingState.ambientLight || 'bright';
+    const maxMapSightFt = Math.ceil(Math.hypot(w, h) / Math.max(1, pxPerFoot)) + 50;
     const sources = [];
 
     (state.tokens || []).forEach((t) => {
@@ -235,28 +291,43 @@
       const useY = isDraggingThis ? state.tokenOriginalPos.y : t.y;
       const cx = useX + sizePx / 2;
       const cy = useY + sizePx / 2;
+      const elevFt = Number(t.elevationFt) || 0;
 
       const brightFt = Number(t.brightLight) || 0;
       const dimFt = Number(t.dimLight) || 0;
       const lightFt = brightFt + dimFt;
       const dvFt = t.darkvision !== undefined ? Number(t.darkvision) : (t.isPlayerToken ? 60 : 0);
 
-      // Player tokens provide vision (darkvision or default 30ft dim awareness + carried light)
       if (t.isPlayerToken && t.hasSight !== false) {
-        const sightFt = Math.max(dvFt, lightFt, 20);
+        let sightFt;
+        let innerBrightFt;
+        if (ambient === 'bright') {
+          // Светло: видимость на всю карту, блокируется только стенами и засадами!
+          sightFt = maxMapSightFt;
+          innerBrightFt = maxMapSightFt * 0.92;
+        } else if (ambient === 'dim') {
+          // Сумерки: увеличенный обзор + свет факелов
+          sightFt = Math.max(dvFt * 2, lightFt, 150);
+          innerBrightFt = Math.max(brightFt, dvFt, 60);
+        } else {
+          // Темнота: строгие правила D&D (тёмное зрение + источники света)
+          sightFt = Math.max(dvFt, lightFt, 5);
+          innerBrightFt = Math.max(brightFt, dvFt * 0.5);
+        }
         sources.push({
           ox: cx,
           oy: cy,
+          elevationFt: elevFt,
           radiusPx: sightFt * pxPerFoot,
-          brightPx: Math.max(brightFt, dvFt * 0.5) * pxPerFoot,
+          brightPx: innerBrightFt * pxPerFoot,
           kind: 'vision',
-          tint: brightFt > 0 ? 'rgba(255, 224, 150, 0.14)' : null
+          tint: brightFt > 0 && ambient !== 'bright' ? 'rgba(255, 224, 150, 0.14)' : null
         });
       } else if (lightFt > 0) {
-        // Non-player light source (e.g., campfire/torch token)
         sources.push({
           ox: cx,
           oy: cy,
+          elevationFt: elevFt,
           radiusPx: lightFt * pxPerFoot,
           brightPx: brightFt * pxPerFoot,
           kind: 'light',
@@ -265,16 +336,21 @@
       }
     });
 
-    const livePolygons = sources.map((src) => ({
-      ...src,
-      points: computeVisibilityPolygon(src.ox, src.oy, src.radiusPx, segments)
-    }));
+    const livePolygons = sources.map((src) => {
+      const segs = getOccluderSegments(src.elevationFt || 0);
+      return {
+        ...src,
+        points: computeVisibilityPolygon(src.ox, src.oy, src.radiusPx, segs)
+      };
+    });
     lightingState.lastPolygons = livePolygons;
 
     const isDm = state.userRole === 'dm';
+    const ambientMult = ambient === 'bright' ? 0.58 : ambient === 'dim' ? 0.72 : 1;
+    const rawDark = lightingState.globalDarkness * ambientMult;
     const baseDarkAlpha = isDm && lightingState.dmSeeAll
-      ? Math.min(0.55, lightingState.globalDarkness * 0.62)
-      : lightingState.globalDarkness;
+      ? Math.min(0.5, rawDark * 0.6)
+      : rawDark;
 
     const fogCtx = lightingState.fogCanvas.getContext('2d');
     fogCtx.globalCompositeOperation = 'source-over';
@@ -366,12 +442,18 @@
   function syncUiControls() {
     const toggleBtn = document.getElementById('btn-lighting-toggle');
     const toggleLabel = document.getElementById('lighting-toggle-label');
+    const amb = lightingState.ambientLight || 'bright';
+    const ambText = amb === 'bright' ? '☀️' : amb === 'dim' ? '🌆' : '🌑';
     if (toggleBtn) {
       toggleBtn.classList.toggle('lighting-on', lightingState.enabled);
     }
     if (toggleLabel) {
-      toggleLabel.textContent = lightingState.enabled ? 'Свет: ВКЛ' : 'Свет: ВЫКЛ';
+      toggleLabel.textContent = lightingState.enabled ? `Свет ${ambText}: ВКЛ` : 'Свет: ВЫКЛ';
     }
+
+    document.querySelectorAll('[data-ambient-light]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.ambientLight === amb);
+    });
 
     const enabledChk = document.getElementById('lighting-enabled-check');
     const explorerChk = document.getElementById('lighting-explorer-check');
@@ -388,6 +470,7 @@
   function applyLightingData(data) {
     if (!data) return;
     if (data.enabled !== undefined) lightingState.enabled = !!data.enabled;
+    if (data.ambientLight !== undefined) lightingState.ambientLight = data.ambientLight;
     if (data.globalDarkness !== undefined) lightingState.globalDarkness = Number(data.globalDarkness) || 0.85;
     if (data.explorerMode !== undefined) lightingState.explorerMode = !!data.explorerMode;
     if (data.dmSeeAll !== undefined) lightingState.dmSeeAll = !!data.dmSeeAll;
@@ -420,6 +503,13 @@
       });
     }
 
+    document.querySelectorAll('[data-ambient-light]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setAmbientLight(btn.dataset.ambientLight);
+      });
+    });
+
     if (window.socket) {
       window.socket.on('lighting_updated', applyLightingData);
       window.socket.on('init_state', (roomData) => {
@@ -438,11 +528,28 @@
     init();
   }
 
+  function setAmbientLight(mode) {
+    if (!['bright', 'dim', 'dark'].includes(mode)) return;
+    lightingState.ambientLight = mode;
+    if (!lightingState.enabled) lightingState.enabled = true;
+    syncUiControls();
+    requestRender();
+    if (window.socket) {
+      window.socket.emit('lighting_update', {
+        roomId: state?.roomId || state?.room || 'default',
+        enabled: lightingState.enabled,
+        ambientLight: mode
+      });
+    }
+  }
+
   window.VttLighting = {
     state: lightingState,
     renderLighting,
     requestRender,
     resetExploredMemory,
+    isTokenVisibleToPlayer,
+    setAmbientLight,
     syncFromState: (roomData) => {
       if (roomData?.lighting) applyLightingData(roomData.lighting);
       else requestRender();

@@ -120,7 +120,24 @@ const state = {
   contextObjectId: null,
   contextWallId: null,
   hoveredWallId: null,
-  diceRollMode: 'normal' // 'normal' | 'adv' | 'dis'
+  diceRollMode: 'normal', // 'normal' | 'adv' | 'dis'
+  levels: [{ id: 'lvl-0', name: 'Земля (0 ft)', elevationFt: 0, heightFt: 10 }],
+  blocks3d: [],
+  activeElevationFt: 0,
+  isolateLevel: false,
+  viewingSceneId: 'scene-1',
+  partySceneId: 'scene-1'
+};
+window.state = state;
+
+window.setActiveElevationLevel = function (elevFt) {
+  const snapped = Math.round((Number(elevFt) || 0) / 5) * 5;
+  state.activeElevationFt = snapped;
+  drawWalls();
+  renderObjects();
+  renderTokens();
+  if (window.VttLighting) window.VttLighting.requestRender();
+  if (window.Vtt3D) window.Vtt3D.requestSync();
 };
 
 // ---------------- DOM Элементы ----------------
@@ -195,11 +212,34 @@ loadMapImage(state.map.url);
 
 socket.on('init_state', (roomData) => {
   if (roomData.map) state.map = { ...state.map, ...roomData.map };
-  if (roomData.activeSceneId) state.activeSceneId = roomData.activeSceneId;
+  if (roomData.viewingSceneId || roomData.activeSceneId) {
+    state.activeSceneId = roomData.viewingSceneId || roomData.activeSceneId;
+    state.viewingSceneId = state.activeSceneId;
+  }
+  if (roomData.partySceneId) state.partySceneId = roomData.partySceneId;
   state.tokens = roomData.tokens || [];
   state.walls = roomData.walls || [];
   state.objects = roomData.objects || [];
+  state.levels = Array.isArray(roomData.levels) && roomData.levels.length > 0
+    ? roomData.levels
+    : [{ id: 'lvl-0', name: 'Земля (0 ft)', elevationFt: 0, heightFt: 10 }];
+  state.blocks3d = Array.isArray(roomData.blocks3d) ? roomData.blocks3d : [];
   if (roomData.combat) state.combat = roomData.combat;
+
+  // Если ярус не входит в список новой сцены — переключаемся на ближайший или уровень игрока
+  if (state.userRole === 'player') {
+    const myTok = state.tokens.find((t) =>
+      t.ownerSocketId === socket.id ||
+      (t.isPlayerToken && t.name && state.playerName && t.name.trim().toLowerCase() === state.playerName.trim().toLowerCase())
+    );
+    if (myTok && myTok.elevationFt !== undefined) {
+      state.activeElevationFt = Math.round((Number(myTok.elevationFt) || 0) / 5) * 5;
+    } else if (!state.levels.some((l) => l.elevationFt === state.activeElevationFt)) {
+      state.activeElevationFt = state.levels[0]?.elevationFt || 0;
+    }
+  } else if (!state.levels.some((l) => l.elevationFt === state.activeElevationFt)) {
+    state.activeElevationFt = state.levels[0]?.elevationFt || 0;
+  }
 
   setupCanvasDimensions(2200, 1600);
   loadMapImage(state.map.url);
@@ -211,9 +251,13 @@ socket.on('init_state', (roomData) => {
   updateObjectsSummaryList();
   updateWallsSummaryList();
   updateTokensRosterList();
+  if (window.Vtt3D) window.Vtt3D.requestSync();
 
   if (roomData.messages) {
-    roomData.messages.forEach(addMessageToUi);
+    const msgListEl = document.getElementById('chat-messages');
+    if (msgListEl && msgListEl.children.length === 0) {
+      roomData.messages.forEach(addMessageToUi);
+    }
   }
 });
 
@@ -335,6 +379,16 @@ function drawWalls() {
 
   state.walls.forEach((wall) => {
     const isHovered = wall.id === state.hoveredWallId;
+    const wElev = Number(wall.elevationFt) || 0;
+    const wTop = wElev + (Number(wall.heightFt) || 10);
+    const activeElev = Number(state.activeElevationFt) || 0;
+    const isOtherLevel = state.isolateLevel && !(wElev <= activeElev + 5 && wTop > activeElev);
+
+    wallsCtx.save();
+    if (isOtherLevel) {
+      wallsCtx.globalAlpha = 0.22;
+      wallsCtx.setLineDash([6, 6]);
+    }
 
     // Внешняя тень/каменная граница
     wallsCtx.beginPath();
@@ -353,6 +407,8 @@ function drawWalls() {
     wallsCtx.moveTo(wall.x1, wall.y1);
     wallsCtx.lineTo(wall.x2, wall.y2);
     wallsCtx.stroke();
+
+    wallsCtx.restore();
 
     // Заклёпки / узлы на концах
     wallsCtx.fillStyle = isHovered ? '#ef4444' : '#d97706';
@@ -664,6 +720,8 @@ viewport.addEventListener('mousedown', (e) => {
               y1: state.wallDrawing.startY,
               x2: pt.x,
               y2: pt.y,
+              elevationFt: state.activeElevationFt || 0,
+              heightFt: 10,
               coverType: 'total'
             });
           }
@@ -697,6 +755,8 @@ viewport.addEventListener('mousedown', (e) => {
         name: 'Деревянная баррикада',
         x: pt.x,
         y: pt.y,
+        elevationFt: state.activeElevationFt || 0,
+        heightFt: 5,
         wCells: 2,
         hCells: 1,
         width: state.map.gridSize * 2,
@@ -884,7 +944,7 @@ window.addEventListener('mousemove', (e) => {
         const oldCenter = { x: state.tokenOriginalPos.x + tokenSizePx / 2, y: state.tokenOriginalPos.y + tokenSizePx / 2 };
         const newCenter = { x: targetX + tokenSizePx / 2, y: targetY + tokenSizePx / 2 };
 
-        if (checkPathIntersectsWall(oldCenter.x, oldCenter.y, newCenter.x, newCenter.y)) {
+        if (checkPathIntersectsWall(oldCenter.x, oldCenter.y, newCenter.x, newCenter.y, token.elevationFt || 0)) {
           flashCollisionWarning();
           return; // Блокируем перемещение сквозь стену!
         }
@@ -1073,7 +1133,9 @@ window.addEventListener('mouseup', () => {
     state.wallDrawing.points = [];
     state.wallSnapTarget = null;
     if (newWalls.length > 0) {
-      socket.emit('walls_batch_create', { walls: newWalls, replace: false });
+      const elev = state.activeElevationFt || 0;
+      const stamped = newWalls.map((w) => ({ ...w, elevationFt: elev, heightFt: 10 }));
+      socket.emit('walls_batch_create', { walls: stamped, replace: false });
     }
   }
 
@@ -1259,8 +1321,14 @@ function getTokenBaseAc(token) {
   return 10;
 }
 
-function checkPathIntersectsWall(startX, startY, endX, endY) {
+function checkPathIntersectsWall(startX, startY, endX, endY, tokenElevationFt = 0) {
+  const footFt = Number(tokenElevationFt) || 0;
+  const topFt = footFt + 5;
   for (const wall of state.walls) {
+    const wBase = Number(wall.elevationFt) || 0;
+    const wTop = wBase + (Number(wall.heightFt) || 10);
+    // Существо в полёте над стеной (или под полом ниже стены) не сталкивается со стеной
+    if (footFt >= wTop || topFt <= wBase) continue;
     if (linesIntersect(startX, startY, endX, endY, wall.x1, wall.y1, wall.x2, wall.y2)) {
       return true;
     }
@@ -1285,12 +1353,16 @@ function calculateCoverAlongRay(ax, ay, tx, ty) {
   const dy = ty - ay;
   const totalDistance = Math.hypot(dx, dy);
   const gs = state.map.gridSize;
-  const feet = Math.round((totalDistance / gs) * state.map.feetPerCell);
-  const cells = (totalDistance / gs).toFixed(1);
+  const feet2d = Math.round((totalDistance / gs) * state.map.feetPerCell);
 
   // Ищем токены на концах луча
   const attackerToken = findTokenNear(ax, ay);
   const targetToken = findTokenNear(tx, ty);
+  const aElev = Number(attackerToken?.elevationFt) || Number(state.activeElevationFt) || 0;
+  const tElev = Number(targetToken?.elevationFt) || Number(state.activeElevationFt) || 0;
+  const dzFt = Math.abs(tElev - aElev);
+  const feet = dzFt > 0 ? Math.round(Math.hypot(feet2d, dzFt)) : feet2d;
+  const cells = (feet / (state.map.feetPerCell || 5)).toFixed(1);
 
   // Габариты стрелка и цели
   const attackerRect = attackerToken
@@ -1308,12 +1380,19 @@ function calculateCoverAlongRay(ax, ay, tx, ty) {
   let coveringObstacleName = 'Нет преград';
   let intersectPoint = null;
 
-  // 1. Проверка стен (Walls)
+  // 1. Проверка стен (Walls) с учётом 3D-высоты луча (стрельба по летящим в небе поверх стен!)
   for (const wall of state.walls) {
     const pt = getLineIntersectionPoint(ax, ay, tx, ty, wall.x1, wall.y1, wall.x2, wall.y2);
     if (pt) {
       const distFromAttacker = Math.hypot(pt.x - ax, pt.y - ay);
       const distFromTarget = Math.hypot(pt.x - tx, pt.y - ty);
+      const rayT = totalDistance > 0 ? distFromAttacker / totalDistance : 0.5;
+      const rayZFt = (aElev + 5) + ((tElev + 5) - (aElev + 5)) * rayT;
+      const wBaseFt = Number(wall.elevationFt) || 0;
+      const wTopFt = wBaseFt + (Number(wall.heightFt) || 10);
+      if (rayZFt > wTopFt + 1 || rayZFt < wBaseFt - 1) {
+        continue; // Луч прошёл выше или ниже стены по Z
+      }
 
       const wallCover = wall.coverType || 'total';
       if (wallCover === 'total') {
@@ -1383,6 +1462,8 @@ function calculateCoverAlongRay(ax, ay, tx, ty) {
   return {
     distancePx: totalDistance,
     feet,
+    feet2d,
+    dzFt,
     cells,
     cover: highestCover,
     obstacleName: coveringObstacleName,
@@ -1541,8 +1622,8 @@ function drawWeaponAttackVisuals() {
     // Метка зоны досягаемости
     drawTagBadge((minX + maxX) / 2, minY - 10, `⚔️ Квадрат досягаемости: ${reachFeet} ft (${weapon.name})`, '#dc2626');
 
-    // Проверяем, находится ли цель внутри квадрата досягаемости
-    const isInReach = targetX >= minX && targetX <= maxX && targetY >= minY && targetY <= maxY;
+    // Проверяем, находится ли цель внутри квадрата досягаемости (включая разницу высот dzFt!)
+    const isInReach = targetX >= minX && targetX <= maxX && targetY >= minY && targetY <= maxY && (result.dzFt || 0) <= reachFeet;
 
     if (result.cover === 'total') {
       rayColor = '#dc2626';
@@ -1699,7 +1780,9 @@ function showCoverBanner(res) {
     bannerWeaponName.textContent = `${weapon.name} (${weapon.damage} ${weapon.damageType})`;
   }
 
-  bannerDistance.textContent = `${res.feet} ft (${res.cells} кл.)`;
+  bannerDistance.textContent = res.dzFt > 0
+    ? `${res.feet} ft 3D (ΔZ ${res.dzFt} ft • ${res.cells} кл.)`
+    : `${res.feet} ft (${res.cells} кл.)`;
   bannerObstacleName.textContent = res.obstacleName || 'Нет';
 
   const bannerRangeMode = document.getElementById('banner-range-mode');
@@ -1844,12 +1927,19 @@ function drawRuler() {
   const dx = currentX - startX;
   const dy = currentY - startY;
   const distancePx = Math.hypot(dx, dy);
-  const cells = (distancePx / state.map.gridSize).toFixed(1);
-  const feet = Math.round(cells * state.map.feetPerCell);
+  const fpc = state.map.feetPerCell || 5;
+  const feet2d = Math.round((distancePx / state.map.gridSize) * fpc);
+  const startTok = findTokenNear(startX, startY);
+  const endTok = findTokenNear(currentX, currentY);
+  const dzFt = (startTok && endTok && startTok.id !== endTok.id)
+    ? Math.abs((Number(endTok.elevationFt) || 0) - (Number(startTok.elevationFt) || 0))
+    : 0;
+  const feet = dzFt > 0 ? Math.round(Math.hypot(feet2d, dzFt)) : feet2d;
+  const cells = (feet / fpc).toFixed(1);
 
   const midX = (startX + currentX) / 2;
   const midY = (startY + currentY) / 2;
-  const text = `${feet} ft (${cells} кл.)`;
+  const text = dzFt > 0 ? `${feet} ft 3D (ΔZ ${dzFt} ft)` : `${feet} ft (${cells} кл.)`;
 
   fxCtx.font = 'bold 15px Inter, sans-serif';
   const tw = fxCtx.measureText(text).width;
@@ -2015,11 +2105,25 @@ function createTokenElement(token) {
     el.appendChild(hpBar);
   }
 
+  // Бейдж высоты (яруса), если отличается от 0 ft
+  const elevFt = Number(token.elevationFt) || 0;
+  if (elevFt !== 0) {
+    const elevBadge = document.createElement('span');
+    elevBadge.className = `token-elev-badge ${elevFt > 0 ? 'elev-up' : 'elev-down'}`;
+    elevBadge.textContent = elevFt > 0 ? `🪽 +${elevFt} ft` : `🕳️ ${elevFt} ft`;
+    elevBadge.title = `Высота токена: ${elevFt} ft`;
+    el.appendChild(elevBadge);
+  }
+
   // Подпись имени
   const label = document.createElement('span');
   label.className = 'token-label';
   label.textContent = token.name;
   el.appendChild(label);
+
+  if (state.isolateLevel && Math.abs(elevFt - (Number(state.activeElevationFt) || 0)) >= 5) {
+    el.classList.add('token-other-level');
+  }
 
   // Drag токена
   el.addEventListener('mousedown', (e) => {
@@ -2077,6 +2181,7 @@ function updateTokenDomPosition(token) {
     window.VttLighting.requestRender();
   }
   if (window.VttDrawFx) window.VttDrawFx.renderDrawings();
+  if (window.Vtt3D) window.Vtt3D.requestSync();
 }
 
 function findTokenNear(x, y) {
@@ -2115,6 +2220,12 @@ function createObjectElement(obj) {
   const { wPx, hPx } = getObjectDimensions(obj);
   const el = document.createElement('div');
   el.className = 'battle-obstacle';
+  const objElev = Number(obj.elevationFt) || 0;
+  const objTop = objElev + (Number(obj.heightFt) || 5);
+  const activeElev = Number(state.activeElevationFt) || 0;
+  if (state.isolateLevel && !(objElev <= activeElev + 5 && objTop > activeElev)) {
+    el.classList.add('token-other-level');
+  }
   el.dataset.objId = obj.id;
   el.style.left = `${obj.x}px`;
   el.style.top = `${obj.y}px`;
@@ -2178,6 +2289,7 @@ socket.on('wall_created', (newWall) => {
   drawWalls();
   updateWallsSummaryList();
   if (window.VttLighting) window.VttLighting.requestRender();
+  if (window.Vtt3D) window.Vtt3D.requestSync();
 });
 
 socket.on('wall_deleted', (wallId) => {
@@ -2186,6 +2298,7 @@ socket.on('wall_deleted', (wallId) => {
   drawWalls();
   updateWallsSummaryList();
   if (window.VttLighting) window.VttLighting.requestRender();
+  if (window.Vtt3D) window.Vtt3D.requestSync();
 });
 
 socket.on('walls_cleared', () => {
@@ -2194,6 +2307,7 @@ socket.on('walls_cleared', () => {
   drawWalls();
   updateWallsSummaryList();
   if (window.VttLighting) window.VttLighting.requestRender();
+  if (window.Vtt3D) window.Vtt3D.requestSync();
 });
 
 socket.on('walls_batch_created', ({ walls }) => {
@@ -2202,6 +2316,7 @@ socket.on('walls_batch_created', ({ walls }) => {
   drawWalls();
   updateWallsSummaryList();
   if (window.VttLighting) window.VttLighting.requestRender();
+  if (window.Vtt3D) window.Vtt3D.requestSync();
 });
 
 socket.on('walls_updated', ({ walls }) => {
@@ -2210,6 +2325,38 @@ socket.on('walls_updated', ({ walls }) => {
   drawWalls();
   updateWallsSummaryList();
   if (window.VttLighting) window.VttLighting.requestRender();
+  if (window.Vtt3D) window.Vtt3D.requestSync();
+});
+
+// 3D Ярусы и 3D-блоки
+socket.on('levels_updated', ({ levels }) => {
+  if (Array.isArray(levels) && levels.length > 0) {
+    state.levels = levels;
+    if (window.Vtt3D) window.Vtt3D.requestSync();
+  }
+});
+
+socket.on('block3d_created', (block) => {
+  if (!Array.isArray(state.blocks3d)) state.blocks3d = [];
+  if (block && !state.blocks3d.some((b) => b.id === block.id)) {
+    state.blocks3d.push(block);
+  }
+  if (window.VttLighting) window.VttLighting.requestRender();
+  if (window.Vtt3D) window.Vtt3D.requestSync();
+});
+
+socket.on('block3d_updated', (block) => {
+  if (!Array.isArray(state.blocks3d)) state.blocks3d = [];
+  const idx = state.blocks3d.findIndex((b) => b.id === block?.id);
+  if (idx !== -1) state.blocks3d[idx] = block;
+  if (window.VttLighting) window.VttLighting.requestRender();
+  if (window.Vtt3D) window.Vtt3D.requestSync();
+});
+
+socket.on('block3d_deleted', ({ id }) => {
+  state.blocks3d = (state.blocks3d || []).filter((b) => b.id !== id);
+  if (window.VttLighting) window.VttLighting.requestRender();
+  if (window.Vtt3D) window.Vtt3D.requestSync();
 });
 
 socket.on('object_created', (newObj) => {
@@ -2262,12 +2409,27 @@ socket.on('objects_batch_created', ({ objects }) => {
 });
 
 // Socket: Токены
-socket.on('token_moved', ({ id, x, y }) => {
+socket.on('tokens_sync', ({ tokens }) => {
+  if (Array.isArray(tokens)) {
+    state.tokens = tokens;
+    renderTokens();
+    updateTokensRosterList();
+    if (window.VttLighting) window.VttLighting.requestRender();
+    if (window.Vtt3D) window.Vtt3D.requestSync();
+  }
+});
+
+socket.on('token_moved', ({ id, x, y, elevationFt }) => {
   const token = state.tokens.find((t) => t.id === id);
   if (token) {
     token.x = x;
     token.y = y;
-    updateTokenDomPosition(token);
+    if (elevationFt !== undefined && token.elevationFt !== elevationFt) {
+      token.elevationFt = elevationFt;
+      renderTokens();
+    } else {
+      updateTokenDomPosition(token);
+    }
   }
 });
 
@@ -2276,6 +2438,7 @@ socket.on('token_created', (token) => {
   createTokenElement(token);
   updateTokensRosterList();
   if (window.VttLighting) window.VttLighting.requestRender();
+  if (window.Vtt3D) window.Vtt3D.requestSync();
 });
 
 socket.on('token_updated', (token) => {
@@ -2285,6 +2448,7 @@ socket.on('token_updated', (token) => {
     renderTokens();
     updateTokensRosterList();
     if (window.VttLighting) window.VttLighting.requestRender();
+    if (window.Vtt3D) window.Vtt3D.requestSync();
   }
 });
 
@@ -2294,6 +2458,7 @@ socket.on('token_deleted', (id) => {
   if (el) el.remove();
   updateTokensRosterList();
   if (window.VttLighting) window.VttLighting.requestRender();
+  if (window.Vtt3D) window.Vtt3D.requestSync();
 });
 
 // Socket: Бой и Инициатива D&D 5e
@@ -4578,6 +4743,15 @@ function showTokenContextMenu(clientX, clientY, tokenId) {
 
   document.getElementById('ctx-token-name').textContent = token.name;
   document.getElementById('ctx-token-hp').textContent = `${token.hp} / ${token.maxHp || token.hp} HP`;
+  const elevEl = document.getElementById('ctx-token-elev');
+  if (elevEl) {
+    const elev = Number(token.elevationFt) || 0;
+    elevEl.textContent = `⛰️ ${elev > 0 ? '+' : ''}${elev} ft`;
+  }
+  const hiddenEl = document.getElementById('ctx-toggle-hidden');
+  if (hiddenEl) {
+    hiddenEl.textContent = token.hidden ? '🥷 Скрыт от игроков (Засада): ДА' : '🥷 Скрыт от игроков (Засада): НЕТ';
+  }
   if (window.VttDrawFx) window.VttDrawFx.renderContextConditions(token);
 
   tokenCtxMenu.style.left = `${clientX + 5}px`;
@@ -4645,6 +4819,40 @@ document.getElementById('ctx-hp-sub').addEventListener('click', () => modifyToke
 document.getElementById('ctx-hp-sub1').addEventListener('click', () => modifyTokenHp(-1));
 document.getElementById('ctx-hp-add1').addEventListener('click', () => modifyTokenHp(1));
 document.getElementById('ctx-hp-add').addEventListener('click', () => modifyTokenHp(5));
+
+function modifyTokenElevation(delta) {
+  if (!state.contextTokenId) return;
+  const token = state.tokens.find((t) => t.id === state.contextTokenId);
+  if (!token) return;
+  const nextElev = (Math.round((Number(token.elevationFt) || 0) / 5) * 5) + delta;
+  token.elevationFt = nextElev;
+  socket.emit('token_update', { id: token.id, elevationFt: nextElev });
+  const elevEl = document.getElementById('ctx-token-elev');
+  if (elevEl) elevEl.textContent = `⛰️ ${nextElev > 0 ? '+' : ''}${nextElev} ft`;
+  renderTokens();
+  if (window.VttLighting) window.VttLighting.requestRender();
+  if (window.Vtt3D) window.Vtt3D.requestSync();
+}
+
+const ctxElevSub5 = document.getElementById('ctx-elev-sub5');
+const ctxElevAdd5 = document.getElementById('ctx-elev-add5');
+if (ctxElevSub5) ctxElevSub5.addEventListener('click', () => modifyTokenElevation(-5));
+if (ctxElevAdd5) ctxElevAdd5.addEventListener('click', () => modifyTokenElevation(5));
+
+const ctxToggleHidden = document.getElementById('ctx-toggle-hidden');
+if (ctxToggleHidden) {
+  ctxToggleHidden.addEventListener('click', () => {
+    if (!state.contextTokenId || state.userRole !== 'dm') return;
+    const token = state.tokens.find((t) => t.id === state.contextTokenId);
+    if (!token) return;
+    const nextHidden = !token.hidden;
+    token.hidden = nextHidden;
+    socket.emit('token_update', { id: token.id, hidden: nextHidden });
+    ctxToggleHidden.textContent = nextHidden ? '🥷 Скрыт от игроков (Засада): ДА' : '🥷 Скрыт от игроков (Засада): НЕТ';
+    if (window.VttLighting) window.VttLighting.requestRender();
+    if (window.Vtt3D) window.Vtt3D.requestSync();
+  });
+}
 
 document.getElementById('ctx-target-from-here').addEventListener('click', () => {
   if (!state.contextTokenId) return;

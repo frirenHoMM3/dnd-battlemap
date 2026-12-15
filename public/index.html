@@ -8,6 +8,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/build/three.module.js",
+        "three/addons/": "/vendor/three/examples/jsm/"
+      }
+    }
+  </script>
 </head>
 <body>
   <!-- Главный холст карты -->
@@ -430,6 +438,15 @@
         <span class="icon">🔦</span>
         <span id="lighting-toggle-label">Свет: ВЫКЛ</span>
       </button>
+      <div class="ambient-light-pills dm-only" title="Освещённость сцены (Светло = видно на всю карту с учётом стен; Темнота = по радиусу зрения и факелам)">
+        <button type="button" class="amb-pill active" data-ambient-light="bright" title="Светло / День (обзор на всю длину видимости, кроме стен и засад)">☀️</button>
+        <button type="button" class="amb-pill" data-ambient-light="dim" title="Сумерки">🌆</button>
+        <button type="button" class="amb-pill" data-ambient-light="dark" title="Темнота (строго 60 ft / тёмное зрение и факелы)">🌑</button>
+      </div>
+      <button class="action-btn" id="btn-toggle-3d-dock" title="Показать / скрыть 3D-миникарту ярусов">
+        <span class="icon">🧊</span>
+        <span>3D Ярусы</span>
+      </button>
       <button class="action-btn highlight-btn" id="btn-open-char-sheet" title="Открыть лист персонажа (сохранить или редактировать)">
         <span class="icon">📜</span>
         <span>Персонаж</span>
@@ -462,6 +479,7 @@
     <div class="scenes-drawer-header">
       <div class="scenes-drawer-title">📑 Сцены и карты комнаты</div>
       <div class="scenes-drawer-actions">
+        <button type="button" class="btn-primary-sm dm-only" id="btn-scene-deploy-party" title="Перенести всех игроков на выбранную сейчас сцену">🚀 Перенести игроков сюда</button>
         <button type="button" class="btn-primary-sm dm-only" id="btn-scene-new">+ Новая сцена</button>
         <button type="button" class="btn-secondary-sm dm-only" id="btn-scene-clone">🧬 Дублировать</button>
         <button type="button" class="modal-close" id="btn-scenes-close">✕</button>
@@ -1082,7 +1100,13 @@
       <button class="btn-hp-add" id="ctx-hp-add1">+1</button>
       <button class="btn-hp-add" id="ctx-hp-add">+5</button>
     </div>
+    <div class="ctx-hp-row ctx-elev-row" title="Высота / Ярус существа (шаг 5 ft)">
+      <button type="button" class="btn-hp-sub" id="ctx-elev-sub5">-5 ft</button>
+      <span id="ctx-token-elev">⛰️ 0 ft</span>
+      <button type="button" class="btn-hp-add" id="ctx-elev-add5">+5 ft</button>
+    </div>
     <div class="context-item highlight" id="ctx-target-from-here">⚔️ Атаковать выбранным оружием</div>
+    <div class="context-item dm-only" id="ctx-toggle-hidden">🥷 Скрыт от игроков (Засада): НЕТ</div>
     <div class="context-sub-section">
       <div class="context-sub-title">🔦 Свет токена:</div>
       <select id="ctx-token-light-select" class="context-select">
@@ -1463,11 +1487,55 @@
     </div>
   </div>
 
+  <!-- Плавающее 3D-док-окно миникарты ярусов и Blender-редактора -->
+  <div id="vtt-3d-dock" class="vtt-3d-dock">
+    <div class="vtt-3d-header" id="vtt-3d-header">
+      <div class="vtt-3d-title">
+        <span>🧊 3D Карта</span>
+        <span class="vtt-3d-level-badge" id="vtt-3d-active-level-badge">0 ft</span>
+      </div>
+      <div class="vtt-3d-win-btns">
+        <button type="button" class="vtt-3d-win-btn" id="btn-3d-isolate" title="Приглушать другие ярусы на 2D-карте">👁️</button>
+        <button type="button" class="vtt-3d-win-btn dm-only" id="btn-3d-edit-toggle" title="Режим Blender-редактора 3D-блоков и ярусов">🛠️</button>
+        <button type="button" class="vtt-3d-win-btn" id="btn-3d-expand" title="Развернуть / компактный вид">⤢</button>
+        <button type="button" class="vtt-3d-win-btn" id="btn-3d-collapse" title="Свернуть">✕</button>
+      </div>
+    </div>
+
+    <div class="vtt-3d-body">
+      <div class="vtt-3d-levels-rail" id="vtt-3d-levels-rail">
+        <div class="vtt-3d-levels-list" id="vtt-3d-levels-list"></div>
+        <button type="button" class="vtt-3d-add-lvl-btn dm-only" id="btn-3d-add-level" title="Добавить ярус (+5 ft)">+ Ярус</button>
+      </div>
+      <div class="vtt-3d-canvas-wrap" id="vtt-3d-canvas-wrap">
+        <div class="vtt-3d-overlay-hint" id="vtt-3d-overlay-hint">ЛКМ: вращать • ПКМ: сдвиг • Колесо: зум • Клик по ярусу: перейти</div>
+        <div class="vtt-3d-gizmo-bar dm-only hidden" id="vtt-3d-gizmo-bar">
+          <div class="vtt-3d-tool-group">
+            <button type="button" class="vtt-3d-btn" id="btn-3d-add-box" title="Добавить 3D-блок / уступ">📦 Блок</button>
+            <button type="button" class="vtt-3d-btn" id="btn-3d-add-platform" title="Добавить платформу / балкон / ярус">🟫 Платформа</button>
+            <button type="button" class="vtt-3d-btn" id="btn-3d-add-pillar" title="Добавить колонну / башню">🏛️ Башня</button>
+            <button type="button" class="vtt-3d-btn" id="btn-3d-add-stairs" title="Добавить лестницу / подъём">🪜 Лестница</button>
+          </div>
+          <div class="vtt-3d-tool-group">
+            <button type="button" class="vtt-3d-btn active" data-3d-mode="translate" title="Перемещать [G] (оси X/Y/Z)">✛ G</button>
+            <button type="button" class="vtt-3d-btn" data-3d-mode="scale" title="Масштабировать [S]">⤡ S</button>
+            <button type="button" class="vtt-3d-btn" data-3d-mode="rotate" title="Повернуть [R]">↻ R</button>
+            <button type="button" class="vtt-3d-btn" id="btn-3d-sel-up" title="Поднять выбранное на +5 ft [PgUp]">▲+5</button>
+            <button type="button" class="vtt-3d-btn" id="btn-3d-sel-down" title="Опустить выбранное на -5 ft [PgDn]">▼-5</button>
+            <button type="button" class="vtt-3d-btn danger" id="btn-3d-del-selected" title="Удалить выбранный 3D-блок [Del]">🗑️</button>
+          </div>
+          <div class="vtt-3d-sel-readout" id="vtt-3d-sel-readout">Кликните по блоку или токену в 3D для редактирования (G/S/R, X/Y/Z, шаг 5 ft)</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script src="/socket.io/socket.io.js"></script>
   <script src="app.js"></script>
   <script src="vtt_lighting.js"></script>
   <script src="vtt_draw_fx.js"></script>
   <script src="vtt_panels.js"></script>
   <script src="world_map.js"></script>
+  <script type="module" src="vtt_3d.js"></script>
 </body>
 </html>

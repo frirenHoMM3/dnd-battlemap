@@ -34,8 +34,9 @@ if (!fs.existsSync(mapsDir)) {
 }
 const roomPersistence = new RoomPersistence(path.join(__dirname, 'data', 'rooms'));
 
-// Раздача файлов сайта
+// Раздача файлов сайта и локальных ES-модулей Three.js
 app.use(express.static(path.join(__dirname, 'public')));
+app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules', 'three')));
 
 // API загрузки картинок (карт, токенов, мебели)
 app.post('/api/upload', async (req, res) => {
@@ -837,12 +838,19 @@ function getInitialRoomState(roomId = 'default') {
     viewMode: 'battlemap',
     lighting: {
       enabled: false,
+      ambientLight: 'bright',
       globalDarkness: 0.85,
       explorerMode: true,
       dmSeeAll: true
     },
+    levels: [
+      { id: 'lvl-0', name: 'Уровень 0 (0 ft)', elevationFt: 0, heightFt: 10 }
+    ],
+    blocks3d: [],
     drawings: [],
     activeSceneId: 'scene-1',
+    partySceneId: 'scene-1',
+    dmPreviewSceneId: 'scene-1',
     scenes: [
       {
         id: 'scene-1',
@@ -860,8 +868,13 @@ function getInitialRoomState(roomId = 'default') {
         walls: [],
         objects: [],
         drawings: [],
+        levels: [
+          { id: 'lvl-0', name: 'Уровень 0 (0 ft)', elevationFt: 0, heightFt: 10 }
+        ],
+        blocks3d: [],
         lighting: {
           enabled: false,
+          ambientLight: 'bright',
           globalDarkness: 0.85,
           explorerMode: true,
           dmSeeAll: true
@@ -974,6 +987,28 @@ function getInitialRoomState(roomId = 'default') {
   };
 }
 
+function ensureSceneDefaults(scene, fallbackRoom) {
+  if (!scene) return scene;
+  if (!scene.map) scene.map = { ...(fallbackRoom?.map || {}) };
+  if (!Array.isArray(scene.tokens)) scene.tokens = [];
+  if (!Array.isArray(scene.walls)) scene.walls = [];
+  if (!Array.isArray(scene.objects)) scene.objects = [];
+  if (!Array.isArray(scene.drawings)) scene.drawings = [];
+  if (!Array.isArray(scene.levels) || scene.levels.length === 0) {
+    scene.levels = [{ id: 'lvl-0', name: 'Уровень 0 (0 ft)', elevationFt: 0, heightFt: 10 }];
+  }
+  if (!Array.isArray(scene.blocks3d)) scene.blocks3d = [];
+  scene.lighting = {
+    enabled: false,
+    ambientLight: 'bright',
+    globalDarkness: 0.85,
+    explorerMode: true,
+    dmSeeAll: true,
+    ...(scene.lighting || {})
+  };
+  return scene;
+}
+
 function normalizeRoomState(roomId, parsed) {
   const base = getInitialRoomState(roomId);
   const merged = {
@@ -984,6 +1019,8 @@ function normalizeRoomState(roomId, parsed) {
     players: [],
     map: { ...base.map, ...(parsed?.map || {}) },
     lighting: { ...base.lighting, ...(parsed?.lighting || {}) },
+    levels: Array.isArray(parsed?.levels) && parsed.levels.length > 0 ? parsed.levels : base.levels,
+    blocks3d: Array.isArray(parsed?.blocks3d) ? parsed.blocks3d : [],
     drawings: Array.isArray(parsed?.drawings) ? parsed.drawings : [],
     journal: Array.isArray(parsed?.journal) ? parsed.journal : base.journal,
     jukebox: { ...base.jukebox, ...(parsed?.jukebox || {}) },
@@ -999,16 +1036,28 @@ function normalizeRoomState(roomId, parsed) {
       walls: [...(merged.walls || [])],
       objects: [...(merged.objects || [])],
       drawings: [...(merged.drawings || [])],
+      levels: [...(merged.levels || [])],
+      blocks3d: [...(merged.blocks3d || [])],
       lighting: { ...merged.lighting }
     }];
     merged.activeSceneId = 'scene-1';
   }
+  merged.scenes = merged.scenes.map((sc) => ensureSceneDefaults(sc, merged));
+  merged.partySceneId = merged.partySceneId || merged.activeSceneId || merged.scenes[0].id;
+  if (!merged.scenes.some((s) => s.id === merged.partySceneId)) {
+    merged.partySceneId = merged.scenes[0].id;
+  }
+  merged.activeSceneId = merged.partySceneId;
+  merged.dmPreviewSceneId = merged.dmPreviewSceneId && merged.scenes.some((s) => s.id === merged.dmPreviewSceneId)
+    ? merged.dmPreviewSceneId
+    : merged.partySceneId;
   return merged;
 }
 
 function syncActiveSceneSnapshot(room) {
   if (!room || !Array.isArray(room.scenes) || room.scenes.length === 0) return;
-  const idx = room.scenes.findIndex((s) => s.id === room.activeSceneId);
+  const partyId = room.partySceneId || room.activeSceneId;
+  const idx = room.scenes.findIndex((s) => s.id === partyId);
   if (idx === -1) return;
   room.scenes[idx] = {
     ...room.scenes[idx],
@@ -1017,8 +1066,86 @@ function syncActiveSceneSnapshot(room) {
     walls: JSON.parse(JSON.stringify(room.walls || [])),
     objects: JSON.parse(JSON.stringify(room.objects || [])),
     drawings: JSON.parse(JSON.stringify(room.drawings || [])),
+    levels: JSON.parse(JSON.stringify(room.levels || [{ id: 'lvl-0', name: 'Уровень 0 (0 ft)', elevationFt: 0, heightFt: 10 }])),
+    blocks3d: JSON.parse(JSON.stringify(room.blocks3d || [])),
     lighting: { ...(room.lighting || {}) }
   };
+}
+
+function applySceneToRoomTopLevel(room, scene) {
+  if (!room || !scene) return;
+  ensureSceneDefaults(scene, room);
+  room.partySceneId = scene.id;
+  room.activeSceneId = scene.id;
+  room.map = { ...(scene.map || room.map) };
+  room.tokens = scene.tokens;
+  room.walls = scene.walls;
+  room.objects = scene.objects;
+  room.drawings = scene.drawings;
+  room.levels = scene.levels;
+  room.blocks3d = scene.blocks3d;
+  room.lighting = { ...(scene.lighting || room.lighting) };
+}
+
+function getSocketViewingScene(room, sock) {
+  if (!room || !Array.isArray(room.scenes) || room.scenes.length === 0) return null;
+  const partyId = room.partySceneId || room.activeSceneId || room.scenes[0].id;
+  const isDm = (sock?.id && room.dmSocketId === sock.id) || sock?.data?.role === 'dm';
+  const sceneId = isDm
+    ? (sock?.data?.viewingSceneId || room.dmPreviewSceneId || partyId)
+    : partyId;
+  const found = room.scenes.find((s) => s.id === sceneId) || room.scenes.find((s) => s.id === partyId) || room.scenes[0];
+  ensureSceneDefaults(found, room);
+  // If viewing the party scene, sync references with top-level room state
+  if (found.id === partyId) {
+    found.map = room.map;
+    found.tokens = room.tokens;
+    found.walls = room.walls;
+    found.objects = room.objects;
+    found.drawings = room.drawings;
+    found.levels = room.levels;
+    found.blocks3d = room.blocks3d;
+    found.lighting = room.lighting;
+  }
+  return found;
+}
+
+function buildSceneViewPayload(room, scene) {
+  const sc = ensureSceneDefaults(scene, room);
+  const partyId = room.partySceneId || room.activeSceneId;
+  const isParty = sc.id === partyId;
+  return {
+    ...room,
+    activeSceneId: sc.id,
+    viewingSceneId: sc.id,
+    partySceneId: partyId,
+    dmPreviewSceneId: room.dmPreviewSceneId || partyId,
+    map: isParty ? room.map : sc.map,
+    tokens: isParty ? room.tokens : sc.tokens,
+    walls: isParty ? room.walls : sc.walls,
+    objects: isParty ? room.objects : sc.objects,
+    drawings: isParty ? room.drawings : sc.drawings,
+    levels: isParty ? room.levels : sc.levels,
+    blocks3d: isParty ? room.blocks3d : sc.blocks3d,
+    lighting: isParty ? room.lighting : sc.lighting
+  };
+}
+
+function emitToScene(roomId, sceneId, event, payload, excludeSocketId = null) {
+  const room = getRoom(roomId);
+  const partyId = room.partySceneId || room.activeSceneId;
+  const roomSockets = io.sockets.adapter.rooms.get(roomId);
+  if (!roomSockets) return;
+  for (const sid of roomSockets) {
+    if (excludeSocketId && sid === excludeSocketId) continue;
+    const s = io.sockets.sockets.get(sid);
+    if (!s) continue;
+    const sIsDm = (room.dmSocketId === sid) || s.data?.role === 'dm';
+    const sViewing = sIsDm ? (s.data?.viewingSceneId || room.dmPreviewSceneId || partyId) : partyId;
+    if (sViewing === sceneId) {
+      s.emit(event, payload);
+    }
+  }
 }
 
 function getRoom(roomId = 'default') {
@@ -1248,6 +1375,12 @@ io.on('connection', (socket) => {
 
     currentRoom = cleanId;
     socket.join(cleanId);
+    socket.data.role = role;
+    const partyId = room.partySceneId || room.activeSceneId || 'scene-1';
+    const targetSceneId = role === 'dm' ? (room.dmPreviewSceneId || partyId) : partyId;
+    socket.data.viewingSceneId = targetSceneId;
+    const targetScene = room.scenes.find((s) => s.id === targetSceneId) || room.scenes[0];
+    const viewPayload = buildSceneViewPayload(room, targetScene);
 
     // Системное сообщение о входе в чат
     const roleTitle = role === 'dm' ? '👑 Мастер (DM)' : '⚔️ Игрок';
@@ -1269,8 +1402,12 @@ io.on('connection', (socket) => {
       players: room.players.map((p) => ({ name: p.name, characterName: p.character?.name }))
     });
 
-    // Отправляем полное состояние комнаты
-    io.in(cleanId).emit('init_state', room);
+    // Отправляем состояние целевой сцены только вошедшему участнику,
+    // а уже подключённым зрителям сцены отряда — актуальные токены без сброса сцены ДМ-а
+    socket.emit('init_state', viewPayload);
+    if (role === 'player') {
+      emitToScene(cleanId, partyId, 'tokens_sync', { tokens: room.tokens }, socket.id);
+    }
 
     if (typeof callback === 'function') {
       callback({
@@ -1278,7 +1415,7 @@ io.on('connection', (socket) => {
         roomId: cleanId,
         role,
         isDm: role === 'dm',
-        roomState: room,
+        roomState: viewPayload,
         characterData
       });
     }
@@ -1332,21 +1469,26 @@ io.on('connection', (socket) => {
     currentRoom = roomId;
     socket.join(roomId);
     const roomState = getRoom(roomId);
-    socket.emit('init_state', roomState);
+    const viewScene = getSocketViewingScene(roomState, socket);
+    socket.emit('init_state', buildSceneViewPayload(roomState, viewScene));
   });
 
   // Перемещение токена с проверкой прав, скорости и очередности хода D&D 5e
-  socket.on('token_move', ({ id, x, y, roomId }) => {
+  socket.on('token_move', ({ id, x, y, elevationFt, roomId }) => {
     const targetRoomId = (roomId || currentRoom || 'default').trim().toLowerCase();
     currentRoom = targetRoomId;
     socket.join(targetRoomId);
 
     const room = getRoom(targetRoomId);
-    const token = room?.tokens?.find((t) => t.id === id);
+    const scene = getSocketViewingScene(room, socket);
+    const tokensArr = scene ? scene.tokens : room.tokens;
+    const token = tokensArr?.find((t) => t.id === id);
     if (!token) return;
 
-    // 1. ЕСЛИ БОЙ АКТИВЕН: строгое соблюдение правил очередей, скорости и ролей
-    if (room.combat && room.combat.active) {
+    const isPartyScene = !scene || scene.id === (room.partySceneId || room.activeSceneId);
+
+    // 1. ЕСЛИ БОЙ АКТИВЕН (на сцене отряда): строгое соблюдение правил очередей, скорости и ролей
+    if (isPartyScene && room.combat && room.combat.active) {
       // А. Если бой приостановлен (подключился новый игрок)
       if (room.combat.isPaused) {
         const isPendingNewPlayer = room.combat.pendingPlacement && room.combat.pendingPlacement.tokenId === id;
@@ -1449,7 +1591,14 @@ io.on('connection', (socket) => {
     if (isDm) {
       token.x = x;
       token.y = y;
-      socket.to(targetRoomId).emit('token_moved', { id, x, y });
+      if (elevationFt !== undefined && Number.isFinite(Number(elevationFt))) {
+        token.elevationFt = Math.round(Number(elevationFt) / 5) * 5;
+      }
+      if (scene) {
+        emitToScene(targetRoomId, scene.id, 'token_moved', { id, x, y, elevationFt: token.elevationFt }, socket.id);
+      } else {
+        socket.to(targetRoomId).emit('token_moved', { id, x, y, elevationFt: token.elevationFt });
+      }
       saveRoom(targetRoomId);
       return;
     }
@@ -1470,7 +1619,14 @@ io.on('connection', (socket) => {
     // Игрок перемещает своего героя
     token.x = x;
     token.y = y;
-    socket.to(targetRoomId).emit('token_moved', { id, x, y });
+    if (elevationFt !== undefined && Number.isFinite(Number(elevationFt))) {
+      token.elevationFt = Math.round(Number(elevationFt) / 5) * 5;
+    }
+    if (scene) {
+      emitToScene(targetRoomId, scene.id, 'token_moved', { id, x, y, elevationFt: token.elevationFt }, socket.id);
+    } else {
+      socket.to(targetRoomId).emit('token_moved', { id, x, y, elevationFt: token.elevationFt });
+    }
     saveRoom(targetRoomId);
   });
 
@@ -1745,12 +1901,16 @@ io.on('connection', (socket) => {
   // Создание токена
   socket.on('token_create', (tokenData) => {
     const room = getRoom(currentRoom);
+    const scene = getSocketViewingScene(room, socket);
+    const tokensArr = scene ? scene.tokens : room.tokens;
     const spd = parseInt(tokenData.speed, 10) || 30;
+    const rawElev = Number(tokenData.elevationFt);
     const newToken = {
       id: `token-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       name: tokenData.name || 'Безымянный',
       x: tokenData.x || 100,
       y: tokenData.y || 100,
+      elevationFt: Number.isFinite(rawElev) ? Math.round(rawElev / 5) * 5 : 0,
       size: tokenData.size || 1,
       color: tokenData.color || '#10b981',
       avatar: tokenData.avatar || '',
@@ -1758,6 +1918,7 @@ io.on('connection', (socket) => {
       maxHp: tokenData.maxHp ?? 20,
       notes: tokenData.notes || '',
       isLocked: false,
+      hidden: !!tokenData.hidden,
       speed: spd,
       remainingSpeed: spd,
       dex: parseInt(tokenData.dex, 10) || 10,
@@ -1768,20 +1929,36 @@ io.on('connection', (socket) => {
       darkvision: tokenData.darkvision !== undefined ? (parseInt(tokenData.darkvision, 10) || 0) : 60,
       hasSight: tokenData.hasSight !== false
     };
-    room.tokens.push(newToken);
-    io.in(currentRoom).emit('token_created', newToken);
+    tokensArr.push(newToken);
+    if (scene) {
+      emitToScene(currentRoom, scene.id, 'token_created', newToken);
+    } else {
+      io.in(currentRoom).emit('token_created', newToken);
+    }
     saveRoom(currentRoom);
   });
 
   // Обновление параметров токена
   socket.on('token_update', (tokenData) => {
     const room = getRoom(currentRoom);
-    const tokenIndex = room.tokens.findIndex((t) => t.id === tokenData.id);
+    const scene = getSocketViewingScene(room, socket);
+    const tokensArr = scene ? scene.tokens : room.tokens;
+    const tokenIndex = tokensArr.findIndex((t) => t.id === tokenData.id);
     if (tokenIndex !== -1) {
-      room.tokens[tokenIndex] = { ...room.tokens[tokenIndex], ...tokenData };
-      io.in(currentRoom).emit('token_updated', room.tokens[tokenIndex]);
+      const nextPatch = { ...tokenData };
+      if (nextPatch.elevationFt !== undefined) {
+        const parsedElev = Number(nextPatch.elevationFt);
+        nextPatch.elevationFt = Number.isFinite(parsedElev) ? Math.round(parsedElev / 5) * 5 : 0;
+      }
+      tokensArr[tokenIndex] = { ...tokensArr[tokenIndex], ...nextPatch };
+      if (scene) {
+        emitToScene(currentRoom, scene.id, 'token_updated', tokensArr[tokenIndex]);
+      } else {
+        io.in(currentRoom).emit('token_updated', tokensArr[tokenIndex]);
+      }
 
-      if (room.combat && room.combat.order) {
+      const isPartyScene = !scene || scene.id === (room.partySceneId || room.activeSceneId);
+      if (isPartyScene && room.combat && room.combat.order) {
         const c = room.combat.order.find((it) => it.tokenId === tokenData.id);
         if (c) {
           if (tokenData.name) c.name = tokenData.name;
@@ -1798,10 +1975,20 @@ io.on('connection', (socket) => {
   // Удаление токена
   socket.on('token_delete', (id) => {
     const room = getRoom(currentRoom);
-    room.tokens = room.tokens.filter((t) => t.id !== id);
-    io.in(currentRoom).emit('token_deleted', id);
+    const scene = getSocketViewingScene(room, socket);
+    if (scene) {
+      scene.tokens = scene.tokens.filter((t) => t.id !== id);
+      if (scene.id === (room.partySceneId || room.activeSceneId)) {
+        room.tokens = scene.tokens;
+      }
+      emitToScene(currentRoom, scene.id, 'token_deleted', id);
+    } else {
+      room.tokens = room.tokens.filter((t) => t.id !== id);
+      io.in(currentRoom).emit('token_deleted', id);
+    }
 
-    if (room.combat && room.combat.active && room.combat.order) {
+    const isPartyScene = !scene || scene.id === (room.partySceneId || room.activeSceneId);
+    if (isPartyScene && room.combat && room.combat.active && room.combat.order) {
       const idx = room.combat.order.findIndex((c) => c.tokenId === id);
       if (idx !== -1) {
         room.combat.order.splice(idx, 1);
@@ -1829,44 +2016,67 @@ io.on('connection', (socket) => {
   socket.on('wall_create', (wallData) => {
     const room = getRoom(currentRoom);
     if (!requireDmForWalls(room)) return;
+    const scene = getSocketViewingScene(room, socket);
+    const wallsArr = scene ? scene.walls : (room.walls || (room.walls = []));
     const newWall = {
       id: `wall-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       x1: wallData.x1,
       y1: wallData.y1,
       x2: wallData.x2,
       y2: wallData.y2,
+      elevationFt: Number.isFinite(Number(wallData.elevationFt)) ? Math.round(Number(wallData.elevationFt) / 5) * 5 : 0,
+      heightFt: Number.isFinite(Number(wallData.heightFt)) ? Math.max(5, Math.round(Number(wallData.heightFt) / 5) * 5) : 10,
       coverType: wallData.coverType || 'total'
     };
-    if (!room.walls) room.walls = [];
-    room.walls.push(newWall);
-    io.in(currentRoom).emit('wall_created', newWall);
+    wallsArr.push(newWall);
+    if (scene) {
+      emitToScene(currentRoom, scene.id, 'wall_created', newWall);
+    } else {
+      io.in(currentRoom).emit('wall_created', newWall);
+    }
     saveRoom(currentRoom);
   });
 
   socket.on('wall_delete', (wallId) => {
     const room = getRoom(currentRoom);
     if (!requireDmForWalls(room)) return;
-    if (room.walls) {
-      room.walls = room.walls.filter((w) => w.id !== wallId);
+    const scene = getSocketViewingScene(room, socket);
+    if (scene) {
+      scene.walls = (scene.walls || []).filter((w) => w.id !== wallId);
+      if (scene.id === (room.partySceneId || room.activeSceneId)) room.walls = scene.walls;
+      emitToScene(currentRoom, scene.id, 'wall_deleted', wallId);
+    } else {
+      if (room.walls) room.walls = room.walls.filter((w) => w.id !== wallId);
+      io.in(currentRoom).emit('wall_deleted', wallId);
     }
-    io.in(currentRoom).emit('wall_deleted', wallId);
     saveRoom(currentRoom);
   });
 
   socket.on('walls_clear', () => {
     const room = getRoom(currentRoom);
     if (!requireDmForWalls(room)) return;
-    room.walls = [];
-    io.in(currentRoom).emit('walls_cleared');
+    const scene = getSocketViewingScene(room, socket);
+    if (scene) {
+      scene.walls = [];
+      if (scene.id === (room.partySceneId || room.activeSceneId)) room.walls = scene.walls;
+      emitToScene(currentRoom, scene.id, 'walls_cleared');
+    } else {
+      room.walls = [];
+      io.in(currentRoom).emit('walls_cleared');
+    }
     saveRoom(currentRoom);
   });
 
   socket.on('walls_batch_create', ({ walls = [], replace = true } = {}) => {
     const room = getRoom(currentRoom);
     if (!requireDmForWalls(room)) return;
-    if (!Array.isArray(room.walls) || replace) {
+    const scene = getSocketViewingScene(room, socket);
+    if (scene) {
+      if (!Array.isArray(scene.walls) || replace) scene.walls = [];
+    } else if (!Array.isArray(room.walls) || replace) {
       room.walls = [];
     }
+    const targetWalls = scene ? scene.walls : room.walls;
     const baseTs = Date.now();
     const created = (Array.isArray(walls) ? walls : []).map((w, idx) => ({
       id: w.id || `wall-${baseTs}-${idx}-${Math.floor(Math.random() * 1000)}`,
@@ -1874,17 +2084,26 @@ io.on('connection', (socket) => {
       y1: w.y1,
       x2: w.x2,
       y2: w.y2,
+      elevationFt: Number.isFinite(Number(w.elevationFt)) ? Math.round(Number(w.elevationFt) / 5) * 5 : 0,
+      heightFt: Number.isFinite(Number(w.heightFt)) ? Math.max(5, Math.round(Number(w.heightFt) / 5) * 5) : 10,
       coverType: w.coverType || 'total'
     }));
-    room.walls.push(...created);
-    io.in(currentRoom).emit('walls_batch_created', { walls: room.walls });
+    targetWalls.push(...created);
+    if (scene) {
+      if (scene.id === (room.partySceneId || room.activeSceneId)) room.walls = scene.walls;
+      emitToScene(currentRoom, scene.id, 'walls_batch_created', { walls: scene.walls });
+    } else {
+      io.in(currentRoom).emit('walls_batch_created', { walls: room.walls });
+    }
     saveRoom(currentRoom);
   });
 
   socket.on('walls_vertex_move', ({ updates = [], removeIds = [] } = {}) => {
     const room = getRoom(currentRoom);
     if (!requireDmForWalls(room)) return;
-    if (!Array.isArray(room.walls)) room.walls = [];
+    const scene = getSocketViewingScene(room, socket);
+    let targetWalls = scene ? scene.walls : room.walls;
+    if (!Array.isArray(targetWalls)) targetWalls = [];
 
     const updateList = Array.isArray(updates) ? updates : [];
     const removeSet = new Set(Array.isArray(removeIds) ? removeIds : []);
@@ -1894,7 +2113,7 @@ io.on('connection', (socket) => {
       const nx = Number(u.x);
       const ny = Number(u.y);
       if (!Number.isFinite(nx) || !Number.isFinite(ny)) continue;
-      const wall = room.walls.find((w) => w.id === u.id);
+      const wall = targetWalls.find((w) => w.id === u.id);
       if (!wall) continue;
       if (u.end === '1') {
         wall.x1 = Math.round(nx);
@@ -1905,19 +2124,28 @@ io.on('connection', (socket) => {
       }
     }
 
-    room.walls = room.walls.filter((w) => {
+    targetWalls = targetWalls.filter((w) => {
       if (removeSet.has(w.id)) return false;
       return Math.hypot(w.x2 - w.x1, w.y2 - w.y1) >= 3;
     });
 
-    io.in(currentRoom).emit('walls_updated', { walls: room.walls });
+    if (scene) {
+      scene.walls = targetWalls;
+      if (scene.id === (room.partySceneId || room.activeSceneId)) room.walls = scene.walls;
+      emitToScene(currentRoom, scene.id, 'walls_updated', { walls: scene.walls });
+    } else {
+      room.walls = targetWalls;
+      io.in(currentRoom).emit('walls_updated', { walls: room.walls });
+    }
     saveRoom(currentRoom);
   });
 
   // ---------------- Мебель и объекты (Objects / Furniture) ----------------
   socket.on('object_create', (objData) => {
     const room = getRoom(currentRoom);
-    const gs = room.map?.gridSize || 50;
+    const scene = getSocketViewingScene(room, socket);
+    const targetObjects = scene ? scene.objects : (room.objects || (room.objects = []));
+    const gs = (scene ? scene.map?.gridSize : room.map?.gridSize) || 50;
     const wCells = objData.wCells || Math.max(1, Math.round((objData.width || gs) / gs));
     const hCells = objData.hCells || Math.max(1, Math.round((objData.height || gs) / gs));
     const col = objData.col !== undefined ? objData.col : Math.round((objData.x || 100) / gs);
@@ -1933,69 +2161,100 @@ io.on('connection', (socket) => {
       hCells,
       width: wCells * gs,
       height: hCells * gs,
+      elevationFt: Number.isFinite(Number(objData.elevationFt)) ? Math.round(Number(objData.elevationFt) / 5) * 5 : 0,
+      heightFt: Number.isFinite(Number(objData.heightFt)) ? Math.max(5, Math.round(Number(objData.heightFt) / 5) * 5) : 5,
       coverType: objData.coverType || 'half', // 'half' | 'three-quarters' | 'total'
       color: objData.color || '#854d0e',
       icon: objData.icon || '📦',
       imageUrl: objData.imageUrl || ''
     };
-    if (!room.objects) room.objects = [];
-    room.objects.push(newObj);
-    io.in(currentRoom).emit('object_created', newObj);
+    targetObjects.push(newObj);
+    if (scene) {
+      emitToScene(currentRoom, scene.id, 'object_created', newObj);
+    } else {
+      io.in(currentRoom).emit('object_created', newObj);
+    }
     saveRoom(currentRoom);
   });
 
   socket.on('object_move', ({ id, x, y, col, row }) => {
     const room = getRoom(currentRoom);
-    if (!room.objects) room.objects = [];
-    const obj = room.objects.find((o) => o.id === id);
+    const scene = getSocketViewingScene(room, socket);
+    const targetObjects = scene ? scene.objects : (room.objects || (room.objects = []));
+    const obj = targetObjects.find((o) => o.id === id);
     if (obj) {
-      const gs = room.map?.gridSize || 50;
+      const gs = (scene ? scene.map?.gridSize : room.map?.gridSize) || 50;
       obj.col = col !== undefined ? col : Math.round(x / gs);
       obj.row = row !== undefined ? row : Math.round(y / gs);
       obj.x = obj.col * gs;
       obj.y = obj.row * gs;
-      socket.to(currentRoom).emit('object_moved', { id, x: obj.x, y: obj.y, col: obj.col, row: obj.row });
+      if (scene) {
+        emitToScene(currentRoom, scene.id, 'object_moved', { id, x: obj.x, y: obj.y, col: obj.col, row: obj.row }, socket.id);
+      } else {
+        socket.to(currentRoom).emit('object_moved', { id, x: obj.x, y: obj.y, col: obj.col, row: obj.row });
+      }
       saveRoom(currentRoom);
     }
   });
 
   socket.on('object_update', (objData) => {
     const room = getRoom(currentRoom);
-    if (!room.objects) room.objects = [];
-    const idx = room.objects.findIndex((o) => o.id === objData.id);
+    const scene = getSocketViewingScene(room, socket);
+    const targetObjects = scene ? scene.objects : (room.objects || (room.objects = []));
+    const idx = targetObjects.findIndex((o) => o.id === objData.id);
     if (idx !== -1) {
-      const gs = room.map?.gridSize || 50;
-      const updated = { ...room.objects[idx], ...objData };
+      const gs = (scene ? scene.map?.gridSize : room.map?.gridSize) || 50;
+      const updated = { ...targetObjects[idx], ...objData };
       if (objData.wCells !== undefined) updated.width = objData.wCells * gs;
       if (objData.hCells !== undefined) updated.height = objData.hCells * gs;
-      room.objects[idx] = updated;
-      io.in(currentRoom).emit('object_updated', room.objects[idx]);
+      targetObjects[idx] = updated;
+      if (scene) {
+        emitToScene(currentRoom, scene.id, 'object_updated', targetObjects[idx]);
+      } else {
+        io.in(currentRoom).emit('object_updated', targetObjects[idx]);
+      }
       saveRoom(currentRoom);
     }
   });
 
   socket.on('object_delete', (id) => {
     const room = getRoom(currentRoom);
-    if (room.objects) {
-      room.objects = room.objects.filter((o) => o.id !== id);
+    const scene = getSocketViewingScene(room, socket);
+    if (scene) {
+      scene.objects = (scene.objects || []).filter((o) => o.id !== id);
+      if (scene.id === (room.partySceneId || room.activeSceneId)) room.objects = scene.objects;
+      emitToScene(currentRoom, scene.id, 'object_deleted', id);
+    } else {
+      if (room.objects) room.objects = room.objects.filter((o) => o.id !== id);
+      io.in(currentRoom).emit('object_deleted', id);
     }
-    io.in(currentRoom).emit('object_deleted', id);
     saveRoom(currentRoom);
   });
 
   socket.on('objects_clear', () => {
     const room = getRoom(currentRoom);
-    room.objects = [];
-    io.in(currentRoom).emit('objects_cleared');
+    const scene = getSocketViewingScene(room, socket);
+    if (scene) {
+      scene.objects = [];
+      if (scene.id === (room.partySceneId || room.activeSceneId)) room.objects = scene.objects;
+      emitToScene(currentRoom, scene.id, 'objects_cleared');
+    } else {
+      room.objects = [];
+      io.in(currentRoom).emit('objects_cleared');
+    }
     saveRoom(currentRoom);
   });
 
   socket.on('objects_batch_create', ({ objects = [], replace = true } = {}) => {
     const room = getRoom(currentRoom);
-    if (!Array.isArray(room.objects) || replace) {
+    const scene = getSocketViewingScene(room, socket);
+    if (scene) {
+      if (!Array.isArray(scene.objects) || replace) scene.objects = [];
+    } else if (!Array.isArray(room.objects) || replace) {
       room.objects = [];
     }
-    const gs = room.map?.gridSize || 50;
+    const targetObjects = scene ? scene.objects : room.objects;
+    const gs = (scene ? scene.map?.gridSize : room.map?.gridSize) || 50;
     const baseTs = Date.now();
     const created = (Array.isArray(objects) ? objects : []).map((objData, idx) => {
       const wCells = objData.wCells || Math.max(1, Math.round((objData.width || gs) / gs));
@@ -2013,43 +2272,60 @@ io.on('connection', (socket) => {
         hCells,
         width: wCells * gs,
         height: hCells * gs,
+        elevationFt: Number.isFinite(Number(objData.elevationFt)) ? Math.round(Number(objData.elevationFt) / 5) * 5 : 0,
+        heightFt: Number.isFinite(Number(objData.heightFt)) ? Math.max(5, Math.round(Number(objData.heightFt) / 5) * 5) : 5,
         coverType: objData.coverType || 'half',
         color: objData.color || '#854d0e',
         icon: objData.icon || '📦',
         imageUrl: objData.imageUrl || ''
       };
     });
-    room.objects.push(...created);
-    io.in(currentRoom).emit('objects_batch_created', { objects: room.objects });
+    targetObjects.push(...created);
+    if (scene) {
+      if (scene.id === (room.partySceneId || room.activeSceneId)) room.objects = scene.objects;
+      emitToScene(currentRoom, scene.id, 'objects_batch_created', { objects: scene.objects });
+    } else {
+      io.in(currentRoom).emit('objects_batch_created', { objects: room.objects });
+    }
     saveRoom(currentRoom);
   });
 
   // ---------------- Карта и Сетка ----------------
   socket.on('map_update', (mapData) => {
     const room = getRoom(currentRoom);
-    const oldGs = room.map?.gridSize || 50;
-    room.map = { ...room.map, ...mapData };
-    const newGs = room.map?.gridSize || 50;
+    const scene = getSocketViewingScene(room, socket);
+    const targetMap = scene ? scene.map : room.map;
+    const oldGs = targetMap?.gridSize || 50;
+    const nextMap = { ...targetMap, ...mapData };
+    if (scene) {
+      scene.map = nextMap;
+      if (scene.id === (room.partySceneId || room.activeSceneId)) room.map = nextMap;
+    } else {
+      room.map = nextMap;
+    }
+    const newGs = nextMap?.gridSize || 50;
+
+    const targetObjects = scene ? scene.objects : room.objects;
+    const targetTokens = scene ? scene.tokens : room.tokens;
 
     // Автоматическое пропорциональное масштабирование всех препятствий и токенов под новый размер сетки
     if (oldGs !== newGs && oldGs > 0 && newGs > 0) {
-      if (room.objects) {
-        room.objects.forEach((obj) => {
+      if (targetObjects) {
+        targetObjects.forEach((obj) => {
           const wCells = obj.wCells || Math.max(1, Math.round((obj.width || oldGs) / oldGs));
           const hCells = obj.hCells || Math.max(1, Math.round((obj.height || oldGs) / oldGs));
           obj.wCells = wCells;
           obj.hCells = hCells;
           obj.width = wCells * newGs;
           obj.height = hCells * newGs;
-          // Позиция сохраняет свою клетку (col, row)
           const col = Math.round(obj.x / oldGs);
           const row = Math.round(obj.y / oldGs);
           obj.x = col * newGs;
           obj.y = row * newGs;
         });
       }
-      if (room.tokens) {
-        room.tokens.forEach((t) => {
+      if (targetTokens) {
+        targetTokens.forEach((t) => {
           const col = Math.round(t.x / oldGs);
           const row = Math.round(t.y / oldGs);
           t.x = col * newGs;
@@ -2058,8 +2334,13 @@ io.on('connection', (socket) => {
       }
     }
 
-    io.in(currentRoom).emit('map_updated', room.map);
-    io.in(currentRoom).emit('init_state', room);
+    if (scene) {
+      emitToScene(currentRoom, scene.id, 'map_updated', nextMap);
+      emitToScene(currentRoom, scene.id, 'init_state', buildSceneViewPayload(room, scene));
+    } else {
+      io.in(currentRoom).emit('map_updated', room.map);
+      io.in(currentRoom).emit('init_state', room);
+    }
     saveRoom(currentRoom);
   });
 
@@ -2463,15 +2744,28 @@ io.on('connection', (socket) => {
   socket.on('lighting_update', (data = {}) => {
     const targetRoomId = (data.roomId || currentRoom || 'default').trim().toLowerCase();
     const room = getRoom(targetRoomId);
-    if (!room.lighting) {
-      room.lighting = { enabled: false, globalDarkness: 0.85, explorerMode: true, dmSeeAll: true };
-    }
-    if (data.enabled !== undefined) room.lighting.enabled = !!data.enabled;
-    if (data.globalDarkness !== undefined) room.lighting.globalDarkness = Math.max(0.1, Math.min(0.98, Number(data.globalDarkness) || 0.85));
-    if (data.explorerMode !== undefined) room.lighting.explorerMode = !!data.explorerMode;
-    if (data.dmSeeAll !== undefined) room.lighting.dmSeeAll = !!data.dmSeeAll;
+    const scene = getSocketViewingScene(room, socket);
+    const targetLighting = scene ? scene.lighting : (room.lighting || (room.lighting = {}));
+    if (targetLighting.enabled === undefined) targetLighting.enabled = false;
+    if (!targetLighting.ambientLight) targetLighting.ambientLight = 'bright';
+    if (targetLighting.globalDarkness === undefined) targetLighting.globalDarkness = 0.85;
+    if (targetLighting.explorerMode === undefined) targetLighting.explorerMode = true;
+    if (targetLighting.dmSeeAll === undefined) targetLighting.dmSeeAll = true;
 
-    io.in(targetRoomId).emit('lighting_updated', room.lighting);
+    if (data.enabled !== undefined) targetLighting.enabled = !!data.enabled;
+    if (data.ambientLight !== undefined && ['bright', 'dim', 'dark'].includes(data.ambientLight)) {
+      targetLighting.ambientLight = data.ambientLight;
+    }
+    if (data.globalDarkness !== undefined) targetLighting.globalDarkness = Math.max(0.1, Math.min(0.98, Number(data.globalDarkness) || 0.85));
+    if (data.explorerMode !== undefined) targetLighting.explorerMode = !!data.explorerMode;
+    if (data.dmSeeAll !== undefined) targetLighting.dmSeeAll = !!data.dmSeeAll;
+
+    if (scene) {
+      if (scene.id === (room.partySceneId || room.activeSceneId)) room.lighting = targetLighting;
+      emitToScene(targetRoomId, scene.id, 'lighting_updated', targetLighting);
+    } else {
+      io.in(targetRoomId).emit('lighting_updated', room.lighting);
+    }
     saveRoom(targetRoomId);
   });
 
@@ -2479,33 +2773,144 @@ io.on('connection', (socket) => {
   socket.on('drawing_create', (drawingData = {}) => {
     const targetRoomId = (drawingData.roomId || currentRoom || 'default').trim().toLowerCase();
     const room = getRoom(targetRoomId);
-    if (!Array.isArray(room.drawings)) room.drawings = [];
+    const scene = getSocketViewingScene(room, socket);
+    const targetDrawings = scene ? scene.drawings : (room.drawings || (room.drawings = []));
     const newDrawing = {
       ...drawingData,
       id: drawingData.id || `draw-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       author: drawingData.author || currentName || 'Игрок'
     };
-    room.drawings.push(newDrawing);
-    if (room.drawings.length > 250) room.drawings.shift();
-    io.in(targetRoomId).emit('drawing_created', newDrawing);
+    targetDrawings.push(newDrawing);
+    if (targetDrawings.length > 250) targetDrawings.shift();
+    if (scene) {
+      emitToScene(targetRoomId, scene.id, 'drawing_created', newDrawing);
+    } else {
+      io.in(targetRoomId).emit('drawing_created', newDrawing);
+    }
     saveRoom(targetRoomId);
   });
 
   socket.on('drawing_delete', ({ id, roomId } = {}) => {
     const targetRoomId = (roomId || currentRoom || 'default').trim().toLowerCase();
     const room = getRoom(targetRoomId);
-    if (Array.isArray(room.drawings)) {
-      room.drawings = room.drawings.filter((d) => d.id !== id);
+    const scene = getSocketViewingScene(room, socket);
+    if (scene) {
+      scene.drawings = (scene.drawings || []).filter((d) => d.id !== id);
+      if (scene.id === (room.partySceneId || room.activeSceneId)) room.drawings = scene.drawings;
+      emitToScene(targetRoomId, scene.id, 'drawing_deleted', { id });
+    } else {
+      if (Array.isArray(room.drawings)) room.drawings = room.drawings.filter((d) => d.id !== id);
+      io.in(targetRoomId).emit('drawing_deleted', { id });
     }
-    io.in(targetRoomId).emit('drawing_deleted', { id });
     saveRoom(targetRoomId);
   });
 
   socket.on('drawings_clear', ({ roomId } = {}) => {
     const targetRoomId = (roomId || currentRoom || 'default').trim().toLowerCase();
     const room = getRoom(targetRoomId);
-    room.drawings = [];
-    io.in(targetRoomId).emit('drawings_cleared');
+    const scene = getSocketViewingScene(room, socket);
+    if (scene) {
+      scene.drawings = [];
+      if (scene.id === (room.partySceneId || room.activeSceneId)) room.drawings = scene.drawings;
+      emitToScene(targetRoomId, scene.id, 'drawings_cleared');
+    } else {
+      room.drawings = [];
+      io.in(targetRoomId).emit('drawings_cleared');
+    }
+    saveRoom(targetRoomId);
+  });
+
+  // 10b. 3D Ярусы (Levels по 5 ft) и 3D-блоки (Blender-редактор Мастера)
+  socket.on('levels_update', ({ roomId, levels } = {}) => {
+    const targetRoomId = (roomId || currentRoom || 'default').trim().toLowerCase();
+    const room = getRoom(targetRoomId);
+    if (!requireDmForWalls(room)) return;
+    const scene = getSocketViewingScene(room, socket);
+    if (!scene || !Array.isArray(levels) || levels.length === 0) return;
+
+    const normalized = levels.map((lvl, idx) => {
+      const elev = Math.round((Number(lvl.elevationFt) || 0) / 5) * 5;
+      const h = Math.max(5, Math.round((Number(lvl.heightFt) || 5) / 5) * 5);
+      return {
+        id: String(lvl.id || `lvl-${elev}-${idx}`),
+        name: String(lvl.name || (elev === 0 ? 'Земля (0 ft)' : `Ярус ${elev > 0 ? '+' : ''}${elev} ft`)).trim(),
+        elevationFt: elev,
+        heightFt: h
+      };
+    }).sort((a, b) => a.elevationFt - b.elevationFt);
+
+    scene.levels = normalized;
+    if (scene.id === (room.partySceneId || room.activeSceneId)) room.levels = scene.levels;
+    emitToScene(targetRoomId, scene.id, 'levels_updated', { levels: scene.levels });
+    saveRoom(targetRoomId);
+  });
+
+  socket.on('block3d_create', ({ roomId, block } = {}) => {
+    const targetRoomId = (roomId || currentRoom || 'default').trim().toLowerCase();
+    const room = getRoom(targetRoomId);
+    if (!requireDmForWalls(room)) return;
+    const scene = getSocketViewingScene(room, socket);
+    if (!scene || !block) return;
+    if (!Array.isArray(scene.blocks3d)) scene.blocks3d = [];
+
+    const newBlock = {
+      id: block.id || `b3d-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      type: block.type || 'box', // 'box' | 'platform' | 'pillar' | 'stairs' | 'ramp'
+      name: String(block.name || '3D Блок').trim(),
+      x: Math.round(Number(block.x) || 200),
+      y: Math.round(Number(block.y) || 200),
+      zFt: Math.round((Number(block.zFt) || 0) / 5) * 5,
+      wPx: Math.max(25, Math.round(Number(block.wPx) || 100)),
+      dPx: Math.max(25, Math.round(Number(block.dPx) || 100)),
+      hFt: Math.max(5, Math.round((Number(block.hFt) || 10) / 5) * 5),
+      rotY: Number(block.rotY) || 0,
+      color: block.color || '#64748b',
+      opacity: block.opacity !== undefined ? Math.max(0.15, Math.min(1, Number(block.opacity))) : 0.92,
+      blocksVision: block.blocksVision !== false
+    };
+    scene.blocks3d.push(newBlock);
+    if (scene.id === (room.partySceneId || room.activeSceneId)) room.blocks3d = scene.blocks3d;
+    emitToScene(targetRoomId, scene.id, 'block3d_created', newBlock);
+    saveRoom(targetRoomId);
+  });
+
+  socket.on('block3d_update', ({ roomId, block } = {}) => {
+    const targetRoomId = (roomId || currentRoom || 'default').trim().toLowerCase();
+    const room = getRoom(targetRoomId);
+    if (!requireDmForWalls(room)) return;
+    const scene = getSocketViewingScene(room, socket);
+    if (!scene || !block || !block.id) return;
+    if (!Array.isArray(scene.blocks3d)) scene.blocks3d = [];
+
+    const idx = scene.blocks3d.findIndex((b) => b.id === block.id);
+    if (idx === -1) return;
+    const prev = scene.blocks3d[idx];
+    const updated = {
+      ...prev,
+      ...block,
+      x: block.x !== undefined ? Math.round(Number(block.x) || 0) : prev.x,
+      y: block.y !== undefined ? Math.round(Number(block.y) || 0) : prev.y,
+      zFt: block.zFt !== undefined ? Math.round((Number(block.zFt) || 0) / 5) * 5 : prev.zFt,
+      wPx: block.wPx !== undefined ? Math.max(20, Math.round(Number(block.wPx) || 50)) : prev.wPx,
+      dPx: block.dPx !== undefined ? Math.max(20, Math.round(Number(block.dPx) || 50)) : prev.dPx,
+      hFt: block.hFt !== undefined ? Math.max(5, Math.round((Number(block.hFt) || 5) / 5) * 5) : prev.hFt,
+      rotY: block.rotY !== undefined ? (Number(block.rotY) || 0) : (prev.rotY || 0)
+    };
+    scene.blocks3d[idx] = updated;
+    if (scene.id === (room.partySceneId || room.activeSceneId)) room.blocks3d = scene.blocks3d;
+    emitToScene(targetRoomId, scene.id, 'block3d_updated', updated);
+    saveRoom(targetRoomId);
+  });
+
+  socket.on('block3d_delete', ({ roomId, id } = {}) => {
+    const targetRoomId = (roomId || currentRoom || 'default').trim().toLowerCase();
+    const room = getRoom(targetRoomId);
+    if (!requireDmForWalls(room)) return;
+    const scene = getSocketViewingScene(room, socket);
+    if (!scene || !id) return;
+    scene.blocks3d = (scene.blocks3d || []).filter((b) => b.id !== id);
+    if (scene.id === (room.partySceneId || room.activeSceneId)) room.blocks3d = scene.blocks3d;
+    emitToScene(targetRoomId, scene.id, 'block3d_deleted', { id });
     saveRoom(targetRoomId);
   });
 
@@ -2526,20 +2931,23 @@ io.on('connection', (socket) => {
     const targetRoomId = (roomId || currentRoom || 'default').trim().toLowerCase();
     const room = getRoom(targetRoomId);
     syncActiveSceneSnapshot(room);
+    const curScene = getSocketViewingScene(room, socket) || room.scenes[0];
 
     const newId = `scene-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const sceneName = String(name || `Сцена ${(room.scenes?.length || 1) + 1}`).trim();
-    const gs = parseInt(gridSize, 10) || room.map?.gridSize || 50;
+    const gs = parseInt(gridSize, 10) || curScene?.map?.gridSize || room.map?.gridSize || 50;
 
     const newScene = cloneCurrent ? {
       id: newId,
       name: sceneName,
-      map: { ...(room.map || {}), title: sceneName },
-      tokens: JSON.parse(JSON.stringify(room.tokens || [])),
-      walls: JSON.parse(JSON.stringify(room.walls || [])),
-      objects: JSON.parse(JSON.stringify(room.objects || [])),
-      drawings: JSON.parse(JSON.stringify(room.drawings || [])),
-      lighting: { ...(room.lighting || {}) }
+      map: { ...(curScene.map || {}), title: sceneName },
+      tokens: JSON.parse(JSON.stringify(curScene.tokens || [])),
+      walls: JSON.parse(JSON.stringify(curScene.walls || [])),
+      objects: JSON.parse(JSON.stringify(curScene.objects || [])),
+      drawings: JSON.parse(JSON.stringify(curScene.drawings || [])),
+      levels: JSON.parse(JSON.stringify(curScene.levels || [{ id: 'lvl-0', name: 'Земля (0 ft)', elevationFt: 0, heightFt: 10 }])),
+      blocks3d: JSON.parse(JSON.stringify(curScene.blocks3d || [])),
+      lighting: { ...(curScene.lighting || {}) }
     } : {
       id: newId,
       name: sceneName,
@@ -2556,19 +2964,85 @@ io.on('connection', (socket) => {
       walls: [],
       objects: [],
       drawings: [],
-      lighting: { enabled: false, globalDarkness: 0.85, explorerMode: true, dmSeeAll: true }
+      levels: [{ id: 'lvl-0', name: 'Земля (0 ft)', elevationFt: 0, heightFt: 10 }],
+      blocks3d: [],
+      lighting: { enabled: false, ambientLight: 'bright', globalDarkness: 0.85, explorerMode: true, dmSeeAll: true }
     };
 
     if (!Array.isArray(room.scenes)) room.scenes = [];
     room.scenes.push(newScene);
-    io.in(targetRoomId).emit('scene_list_updated', { scenes: room.scenes, activeSceneId: room.activeSceneId });
+    io.in(targetRoomId).emit('scene_list_updated', {
+      scenes: room.scenes,
+      activeSceneId: room.partySceneId || room.activeSceneId,
+      partySceneId: room.partySceneId || room.activeSceneId,
+      dmPreviewSceneId: room.dmPreviewSceneId
+    });
     saveRoom(targetRoomId);
     if (typeof callback === 'function') callback({ ok: true, scene: newScene, scenes: room.scenes });
   });
 
-  socket.on('scene_switch', ({ roomId, sceneId } = {}, callback) => {
+  function deployPartyToScene(targetRoomId, room, target) {
+    syncActiveSceneSnapshot(room);
+    const playerTokens = (room.tokens || []).filter((t) => t.isPlayerToken);
+    ensureSceneDefaults(target, room);
+    // Переносим токены игроков на целевую сцену, если их там ещё нет, либо обновляем HP/цвет/имя
+    playerTokens.forEach((pt) => {
+      const existing = target.tokens.find((t) => t.id === pt.id || (t.isPlayerToken && t.name && pt.name && t.name.toLowerCase() === pt.name.toLowerCase()));
+      if (!existing) {
+        target.tokens.push(JSON.parse(JSON.stringify(pt)));
+      } else {
+        existing.hp = pt.hp;
+        existing.maxHp = pt.maxHp;
+        existing.notes = pt.notes;
+        existing.color = pt.color;
+        existing.avatar = pt.avatar;
+        existing.ownerSocketId = pt.ownerSocketId;
+      }
+    });
+
+    applySceneToRoomTopLevel(room, target);
+    room.dmPreviewSceneId = target.id;
+
+    const roomSockets = io.sockets.adapter.rooms.get(targetRoomId);
+    if (roomSockets) {
+      for (const sid of roomSockets) {
+        const s = io.sockets.sockets.get(sid);
+        if (s) s.data.viewingSceneId = target.id;
+      }
+    }
+
+    const sysMsg = {
+      id: `msg-${Date.now()}`,
+      author: 'Сцена',
+      text: `🚀 Отряд перенесён на сцену: **${target.name}**.`,
+      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      isSystem: true
+    };
+    room.messages.push(sysMsg);
+    if (room.messages.length > 100) room.messages.shift();
+
+    const payload = buildSceneViewPayload(room, target);
+    io.in(targetRoomId).emit('chat_received', sysMsg);
+    io.in(targetRoomId).emit('scene_switched', {
+      activeSceneId: target.id,
+      viewingSceneId: target.id,
+      partySceneId: room.partySceneId,
+      dmPreviewSceneId: room.dmPreviewSceneId,
+      scenes: room.scenes
+    });
+    io.in(targetRoomId).emit('init_state', payload);
+    saveRoom(targetRoomId);
+  }
+
+  // Переключение сцены: по умолчанию ДМ переключается только у себя (для тихой настройки),
+  // не телепортируя игроков. Чтобы перенести игроков — deployParty: true или scene_deploy_party.
+  socket.on('scene_switch', ({ roomId, sceneId, deployParty = false } = {}, callback) => {
     const targetRoomId = (roomId || currentRoom || 'default').trim().toLowerCase();
     const room = getRoom(targetRoomId);
+    if (!requireDmForWalls(room)) {
+      if (typeof callback === 'function') callback({ ok: false, error: 'Только Мастер может переключать сцены' });
+      return;
+    }
     if (!Array.isArray(room.scenes)) return;
     const target = room.scenes.find((s) => s.id === sceneId);
     if (!target) {
@@ -2576,30 +3050,57 @@ io.on('connection', (socket) => {
       return;
     }
 
+    if (deployParty) {
+      deployPartyToScene(targetRoomId, room, target);
+      if (typeof callback === 'function') callback({ ok: true, activeSceneId: target.id, partySceneId: room.partySceneId, dmPreviewSceneId: room.dmPreviewSceneId });
+      return;
+    }
+
     syncActiveSceneSnapshot(room);
-    room.activeSceneId = target.id;
-    room.map = { ...(target.map || room.map) };
-    room.tokens = JSON.parse(JSON.stringify(target.tokens || []));
-    room.walls = JSON.parse(JSON.stringify(target.walls || []));
-    room.objects = JSON.parse(JSON.stringify(target.objects || []));
-    room.drawings = JSON.parse(JSON.stringify(target.drawings || []));
-    room.lighting = { ...(target.lighting || { enabled: false, globalDarkness: 0.85, explorerMode: true, dmSeeAll: true }) };
+    ensureSceneDefaults(target, room);
+    room.dmPreviewSceneId = target.id;
+    socket.data.viewingSceneId = target.id;
 
-    const sysMsg = {
-      id: `msg-${Date.now()}`,
-      author: 'Сцена',
-      text: `📑 Переключена сцена: **${target.name}**.`,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      isSystem: true
-    };
-    room.messages.push(sysMsg);
-    if (room.messages.length > 100) room.messages.shift();
-
-    io.in(targetRoomId).emit('chat_received', sysMsg);
-    io.in(targetRoomId).emit('scene_switched', { activeSceneId: room.activeSceneId, scenes: room.scenes });
-    io.in(targetRoomId).emit('init_state', room);
+    const payload = buildSceneViewPayload(room, target);
+    socket.emit('scene_switched', {
+      activeSceneId: target.id,
+      viewingSceneId: target.id,
+      partySceneId: room.partySceneId || room.activeSceneId,
+      dmPreviewSceneId: room.dmPreviewSceneId,
+      scenes: room.scenes,
+      dmOnly: true
+    });
+    socket.emit('init_state', payload);
+    io.in(targetRoomId).emit('scene_list_updated', {
+      scenes: room.scenes,
+      activeSceneId: room.partySceneId || room.activeSceneId,
+      partySceneId: room.partySceneId || room.activeSceneId,
+      dmPreviewSceneId: room.dmPreviewSceneId
+    });
     saveRoom(targetRoomId);
-    if (typeof callback === 'function') callback({ ok: true, activeSceneId: room.activeSceneId });
+    if (typeof callback === 'function') {
+      callback({ ok: true, activeSceneId: target.id, partySceneId: room.partySceneId, dmPreviewSceneId: room.dmPreviewSceneId, dmOnly: true });
+    }
+  });
+
+  socket.on('scene_deploy_party', ({ roomId, sceneId } = {}, callback) => {
+    const targetRoomId = (roomId || currentRoom || 'default').trim().toLowerCase();
+    const room = getRoom(targetRoomId);
+    if (!requireDmForWalls(room)) {
+      if (typeof callback === 'function') callback({ ok: false, error: 'Только Мастер может переносить игроков' });
+      return;
+    }
+    if (!Array.isArray(room.scenes)) return;
+    const useSceneId = sceneId || room.dmPreviewSceneId || room.partySceneId || room.activeSceneId;
+    const target = room.scenes.find((s) => s.id === useSceneId);
+    if (!target) {
+      if (typeof callback === 'function') callback({ ok: false, error: 'Сцена не найдена' });
+      return;
+    }
+    deployPartyToScene(targetRoomId, room, target);
+    if (typeof callback === 'function') {
+      callback({ ok: true, activeSceneId: target.id, partySceneId: room.partySceneId, dmPreviewSceneId: room.dmPreviewSceneId });
+    }
   });
 
   socket.on('scene_rename', ({ roomId, sceneId, name } = {}) => {
@@ -2608,10 +3109,16 @@ io.on('connection', (socket) => {
     const target = (room.scenes || []).find((s) => s.id === sceneId);
     if (target && name && String(name).trim()) {
       target.name = String(name).trim();
-      if (room.activeSceneId === sceneId && room.map) {
+      if (target.map) target.map.title = target.name;
+      if ((room.partySceneId || room.activeSceneId) === sceneId && room.map) {
         room.map.title = target.name;
       }
-      io.in(targetRoomId).emit('scene_list_updated', { scenes: room.scenes, activeSceneId: room.activeSceneId });
+      io.in(targetRoomId).emit('scene_list_updated', {
+        scenes: room.scenes,
+        activeSceneId: room.partySceneId || room.activeSceneId,
+        partySceneId: room.partySceneId || room.activeSceneId,
+        dmPreviewSceneId: room.dmPreviewSceneId
+      });
       saveRoom(targetRoomId);
     }
   });
@@ -2620,9 +3127,17 @@ io.on('connection', (socket) => {
     const targetRoomId = (roomId || currentRoom || 'default').trim().toLowerCase();
     const room = getRoom(targetRoomId);
     if (!Array.isArray(room.scenes) || room.scenes.length <= 1) return;
-    if (room.activeSceneId === sceneId) return;
+    if ((room.partySceneId || room.activeSceneId) === sceneId) return;
     room.scenes = room.scenes.filter((s) => s.id !== sceneId);
-    io.in(targetRoomId).emit('scene_list_updated', { scenes: room.scenes, activeSceneId: room.activeSceneId });
+    if (room.dmPreviewSceneId === sceneId) {
+      room.dmPreviewSceneId = room.partySceneId || room.scenes[0].id;
+    }
+    io.in(targetRoomId).emit('scene_list_updated', {
+      scenes: room.scenes,
+      activeSceneId: room.partySceneId || room.activeSceneId,
+      partySceneId: room.partySceneId || room.activeSceneId,
+      dmPreviewSceneId: room.dmPreviewSceneId
+    });
     saveRoom(targetRoomId);
   });
 
