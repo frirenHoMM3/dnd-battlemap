@@ -212,6 +212,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
       if (block) {
         Object.assign(block, { x, y, zFt, wPx, dPx, hFt, rotY });
         window.socket.emit('block3d_update', { roomId: getRoomId(), block });
+        if (typeof window.drawWalls === 'function') window.drawWalls();
         if (window.VttLighting) window.VttLighting.requestRender();
         updateReadout(`Блок "${block.name}": ${wPx}×${dPx}px • низ ${zFt > 0 ? '+' : ''}${zFt} ft • выс. ${hFt} ft`);
       }
@@ -233,21 +234,39 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
     }
   }
 
-  function createPrimitiveMesh(block, gs, fpc) {
+  function addEdgesOverlay(mesh, geom, colorHex, opacity = 0.65) {
+    const edges = new THREE.EdgesGeometry(geom);
+    const line = new THREE.LineSegments(
+      edges,
+      new THREE.LineBasicMaterial({ color: colorHex, transparent: opacity < 1, opacity })
+    );
+    mesh.add(line);
+  }
+
+  function createPrimitiveMesh(block, gs, fpc, activeElev, isolate) {
     const w3 = Math.max(0.4, (block.wPx || 100) / gs);
     const d3 = Math.max(0.4, (block.dPx || 100) / gs);
-    const h3 = Math.max(1, (block.hFt || 10) / fpc);
+    const hFt = Math.max(5, Number(block.hFt) || 10);
+    const h3 = Math.max(1, hFt / fpc);
     const zFt = Number(block.zFt) || 0;
+    const topFt = zFt + hFt;
+    const isConnector = block.type === 'stairs' || block.type === 'platform';
+    const onLevel = isConnector
+      ? (zFt <= activeElev && topFt >= activeElev)
+      : (zFt <= activeElev && topFt > activeElev);
+    const dimmed = isolate && !onLevel;
     const isSelected = uiState.selected?.kind === 'block' && uiState.selected.id === block.id;
 
     let rootObj;
-    const colHex = block.color || '#64748b';
+    const colHex = block.color || (block.type === 'stairs' ? '#d97706' : '#64748b');
+    const baseOpacity = dimmed ? 0.18 : (block.opacity ?? 0.92);
     const mat = new THREE.MeshStandardMaterial({
       color: colHex,
-      roughness: 0.72,
+      roughness: 0.68,
       metalness: 0.12,
-      transparent: (block.opacity ?? 0.92) < 1,
-      opacity: block.opacity ?? 0.92,
+      transparent: dimmed || baseOpacity < 1,
+      opacity: baseOpacity,
+      depthWrite: !dimmed,
       emissive: isSelected ? new THREE.Color(0xf59e0b) : new THREE.Color(0x000000),
       emissiveIntensity: isSelected ? 0.35 : 0
     });
@@ -255,21 +274,26 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
     if (block.type === 'pillar') {
       const geom = new THREE.CylinderGeometry(0.5, 0.5, 1, 20);
       rootObj = new THREE.Mesh(geom, mat);
+      addEdgesOverlay(rootObj, geom, isSelected ? 0xfbbf24 : 0xcbd5e1, dimmed ? 0.2 : 0.5);
     } else if (block.type === 'stairs') {
       const grp = new THREE.Group();
-      const steps = 4;
+      const steps = 5;
       for (let i = 0; i < steps; i++) {
         const stepH = (i + 1) / steps;
         const stepGeom = new THREE.BoxGeometry(1, stepH, 1 / steps);
-        const stepMesh = new THREE.Mesh(stepGeom, mat.clone());
+        const stepMat = mat.clone();
+        stepMat.color = new THREE.Color(i % 2 === 0 ? '#d97706' : '#b45309');
+        const stepMesh = new THREE.Mesh(stepGeom, stepMat);
         stepMesh.position.set(0, (stepH - 1) / 2, -0.5 + (i + 0.5) / steps);
         stepMesh.userData = { kind: 'block', id: block.id };
+        addEdgesOverlay(stepMesh, stepGeom, isSelected ? 0xfef08a : 0xfde68a, dimmed ? 0.25 : 0.85);
         grp.add(stepMesh);
       }
       rootObj = grp;
     } else {
       const geom = new THREE.BoxGeometry(1, 1, 1);
       rootObj = new THREE.Mesh(geom, mat);
+      addEdgesOverlay(rootObj, geom, isSelected ? 0xfbbf24 : (block.type === 'platform' ? 0xf59e0b : 0x94a3b8), dimmed ? 0.2 : 0.65);
     }
 
     rootObj.scale.set(w3, h3, d3);
@@ -404,7 +428,8 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
     gridHelper.material.opacity = 0.28;
     helperGroup.add(gridHelper);
 
-    // 2. Экструзия 2D-стен (с реальной высотой и позицией)
+    // 2. Экструзия 2D-стен (стены с других ярусов — полупрозрачные)
+    const isolate = !!window.state.isolateLevel;
     (window.state.walls || []).forEach((wall) => {
       const dx = wall.x2 - wall.x1;
       const dy = wall.y2 - wall.y1;
@@ -415,14 +440,16 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
       const h3 = hFt / fpc;
       const cx = (wall.x1 + wall.x2) / (2 * gs);
       const cz = (wall.y1 + wall.y2) / (2 * gs);
-      const isSameLvl = baseFt <= activeElev + 5 && (baseFt + hFt) > activeElev;
+      const isSameLvl = baseFt <= activeElev && (baseFt + hFt) > activeElev;
+      const dimmed = isolate && !isSameLvl;
 
       const geom = new THREE.BoxGeometry(len3, h3, 0.22);
       const mat = new THREE.MeshStandardMaterial({
-        color: isSameLvl ? 0x94a3b8 : 0x475569,
+        color: dimmed ? 0x475569 : 0xcbd5e1,
         roughness: 0.85,
-        transparent: !isSameLvl,
-        opacity: isSameLvl ? 0.92 : 0.35
+        transparent: dimmed,
+        opacity: dimmed ? 0.15 : 0.94,
+        depthWrite: !dimmed
       });
       const mesh = new THREE.Mesh(geom, mat);
       mesh.position.set(cx, (baseFt / fpc) + h3 / 2, cz);
@@ -430,18 +457,25 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
       wallsGroup.add(mesh);
     });
 
-    // 3. 2D-преграды и мебель в 3D
+    // 3. 2D-преграды и мебель в 3D (другой ярус — полупрозрачные)
     (window.state.objects || []).forEach((obj) => {
       const wPx = obj.width || ((obj.wCells || 1) * gs);
       const dPx = obj.height || ((obj.hCells || 1) * gs);
       const w3 = wPx / gs;
       const d3 = dPx / gs;
-      const h3 = (Number(obj.heightFt) || 5) / fpc;
+      const hFt = Number(obj.heightFt) || 5;
+      const h3 = hFt / fpc;
       const baseFt = Number(obj.elevationFt) || 0;
+      const isSameLvl = baseFt <= activeElev && (baseFt + hFt) > activeElev;
+      const dimmed = isolate && !isSameLvl;
+
       const geom = new THREE.BoxGeometry(w3, h3, d3);
       const mat = new THREE.MeshStandardMaterial({
         color: obj.color || '#854d0e',
-        roughness: 0.75
+        roughness: 0.75,
+        transparent: dimmed,
+        opacity: dimmed ? 0.18 : 0.94,
+        depthWrite: !dimmed
       });
       const mesh = new THREE.Mesh(geom, mat);
       mesh.position.set((obj.x + wPx / 2) / gs, (baseFt / fpc) + h3 / 2, (obj.y + dPx / 2) / gs);
@@ -450,7 +484,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 
     // 4. Редактируемые 3D-блоки (платформы, уступы, башни, лестницы)
     (window.state.blocks3d || []).forEach((b) => {
-      const prim = createPrimitiveMesh(b, gs, fpc);
+      const prim = createPrimitiveMesh(b, gs, fpc, activeElev, isolate);
       blocksGroup.add(prim);
       if (prevSelected?.kind === 'block' && prevSelected.id === b.id && uiState.editMode) {
         uiState.selected = { kind: 'block', id: b.id, mesh: prim };
@@ -458,7 +492,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
       }
     });
 
-    // 5. Токены (с учётом видимости игрока и вертикальной линией высоты!)
+    // 5. Токены (с учётом видимости игрока, уровня и вертикальной линии высоты!)
     const dm = isDm();
     (window.state.tokens || []).forEach((t) => {
       if (!dm && window.VttLighting && !window.VttLighting.isTokenVisibleToPlayer(t)) {
@@ -469,16 +503,21 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
       const cx = (t.x + sizePx / 2) / gs;
       const cz = (t.y + sizePx / 2) / gs;
       const elevFt = Number(t.elevationFt) || 0;
+      const tokLvl = Math.round(elevFt / 5) * 5;
+      const isSameLvl = tokLvl === activeElev;
+      const dimmed = isolate && !isSameLvl;
       const y3 = elevFt / fpc;
 
       const radius = Math.max(0.32, sizeCells * 0.42);
       const cylGeom = new THREE.CylinderGeometry(radius, radius, 0.5, 22);
+      const cylOpacity = t.hidden ? 0.45 : (dimmed ? 0.24 : 1);
       const cylMat = new THREE.MeshStandardMaterial({
         color: t.color || '#2563eb',
         roughness: 0.4,
         metalness: 0.25,
-        transparent: !!t.hidden,
-        opacity: t.hidden ? 0.5 : 1
+        transparent: cylOpacity < 1,
+        opacity: cylOpacity,
+        depthWrite: !dimmed
       });
       const tokMesh = new THREE.Mesh(cylGeom, cylMat);
       tokMesh.position.set(cx, y3 + 0.25, cz);

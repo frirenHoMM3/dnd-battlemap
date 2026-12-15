@@ -124,7 +124,7 @@ const state = {
   levels: [{ id: 'lvl-0', name: 'Земля (0 ft)', elevationFt: 0, heightFt: 10 }],
   blocks3d: [],
   activeElevationFt: 0,
-  isolateLevel: false,
+  isolateLevel: true,
   viewingSceneId: 'scene-1',
   partySceneId: 'scene-1'
 };
@@ -373,20 +373,112 @@ function drawGrid() {
   }
 }
 
+// ---------------- Отрисовка 3D-блоков и лестниц на 2D-карте ----------------
+function drawBlocks3dOn2D() {
+  const blocks = state.blocks3d || [];
+  if (blocks.length === 0) return;
+
+  const activeElev = Number(state.activeElevationFt) || 0;
+  for (const b of blocks) {
+    const bBase = Number(b.zFt) || 0;
+    const bH = Math.max(5, Number(b.hFt) || 10);
+    const bTop = bBase + bH;
+    const isConnector = b.type === 'stairs' || b.type === 'platform';
+    const onLevel = isConnector
+      ? (bBase <= activeElev && bTop >= activeElev)
+      : (bBase <= activeElev && bTop > activeElev);
+    const alpha = onLevel ? 0.9 : (state.isolateLevel ? 0.2 : 0.65);
+
+    const wPx = Math.max(20, Number(b.wPx) || 100);
+    const dPx = Math.max(20, Number(b.dPx) || 100);
+    const hw = wPx / 2;
+    const hd = dPx / 2;
+    const rot = -(Number(b.rotY) || 0);
+
+    wallsCtx.save();
+    wallsCtx.translate(b.x, b.y);
+    wallsCtx.rotate(rot);
+    wallsCtx.globalAlpha = alpha;
+
+    if (b.type === 'stairs') {
+      // Лестница: корпус + чёткие ступеньки + стрелка подъёма ▲
+      wallsCtx.fillStyle = 'rgba(120, 53, 15, 0.85)';
+      wallsCtx.fillRect(-hw, -hd, wPx, dPx);
+      wallsCtx.strokeStyle = '#fbbf24';
+      wallsCtx.lineWidth = 2;
+      wallsCtx.strokeRect(-hw, -hd, wPx, dPx);
+
+      const steps = Math.max(4, Math.round(dPx / 18));
+      wallsCtx.strokeStyle = '#fde68a';
+      wallsCtx.lineWidth = 1.5;
+      for (let i = 1; i < steps; i++) {
+        const sy = -hd + (i / steps) * dPx;
+        wallsCtx.beginPath();
+        wallsCtx.moveTo(-hw + 3, sy);
+        wallsCtx.lineTo(hw - 3, sy);
+        wallsCtx.stroke();
+      }
+
+      // Стрелка направления вверх (от -hd к +hd, как в 3D-модели)
+      wallsCtx.strokeStyle = '#fef08a';
+      wallsCtx.lineWidth = 2.5;
+      wallsCtx.beginPath();
+      wallsCtx.moveTo(0, -hd + 8);
+      wallsCtx.lineTo(0, hd - 8);
+      wallsCtx.moveTo(-8, hd - 16);
+      wallsCtx.lineTo(0, hd - 8);
+      wallsCtx.lineTo(8, hd - 16);
+      wallsCtx.stroke();
+    } else if (b.type === 'pillar') {
+      const rad = Math.min(hw, hd);
+      wallsCtx.beginPath();
+      wallsCtx.arc(0, 0, rad, 0, Math.PI * 2);
+      wallsCtx.fillStyle = b.color || '#475569';
+      wallsCtx.fill();
+      wallsCtx.lineWidth = 2.5;
+      wallsCtx.strokeStyle = '#cbd5e1';
+      wallsCtx.stroke();
+    } else {
+      wallsCtx.fillStyle = b.color || (b.type === 'platform' ? '#92400e' : '#64748b');
+      wallsCtx.fillRect(-hw, -hd, wPx, dPx);
+      wallsCtx.lineWidth = b.type === 'platform' ? 2.5 : 2;
+      wallsCtx.strokeStyle = b.type === 'platform' ? '#f59e0b' : '#cbd5e1';
+      wallsCtx.strokeRect(-hw, -hd, wPx, dPx);
+    }
+
+    // Подпись типа и диапазона высоты (например +0→+10 ft)
+    const zLabel = `${bBase > 0 ? '+' : ''}${bBase}→${bTop > 0 ? '+' : ''}${bTop}ft`;
+    const icon = b.type === 'stairs' ? '🪜 ' : b.type === 'pillar' ? '🏛️ ' : b.type === 'platform' ? '🟫 ' : '📦 ';
+    wallsCtx.rotate(-rot);
+    wallsCtx.font = 'bold 11px Inter, sans-serif';
+    wallsCtx.textAlign = 'center';
+    wallsCtx.textBaseline = 'middle';
+    wallsCtx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+    const lblText = `${icon}${zLabel}`;
+    const tw = wallsCtx.measureText(lblText).width;
+    wallsCtx.fillRect(-tw / 2 - 5, -9, tw + 10, 18);
+    wallsCtx.fillStyle = b.type === 'stairs' ? '#fde68a' : '#f8fafc';
+    wallsCtx.fillText(lblText, 0, 0);
+    wallsCtx.restore();
+  }
+}
+
 // ---------------- Отрисовка Стен (Walls) ----------------
 function drawWalls() {
   wallsCtx.clearRect(0, 0, wallsCanvas.width, wallsCanvas.height);
+
+  drawBlocks3dOn2D();
 
   state.walls.forEach((wall) => {
     const isHovered = wall.id === state.hoveredWallId;
     const wElev = Number(wall.elevationFt) || 0;
     const wTop = wElev + (Number(wall.heightFt) || 10);
     const activeElev = Number(state.activeElevationFt) || 0;
-    const isOtherLevel = state.isolateLevel && !(wElev <= activeElev + 5 && wTop > activeElev);
+    const isOtherLevel = state.isolateLevel && !(wElev <= activeElev && wTop > activeElev);
 
     wallsCtx.save();
     if (isOtherLevel) {
-      wallsCtx.globalAlpha = 0.22;
+      wallsCtx.globalAlpha = 0.2;
       wallsCtx.setLineDash([6, 6]);
     }
 
@@ -408,14 +500,14 @@ function drawWalls() {
     wallsCtx.lineTo(wall.x2, wall.y2);
     wallsCtx.stroke();
 
-    wallsCtx.restore();
-
     // Заклёпки / узлы на концах
     wallsCtx.fillStyle = isHovered ? '#ef4444' : '#d97706';
     wallsCtx.beginPath();
     wallsCtx.arc(wall.x1, wall.y1, 4, 0, Math.PI * 2);
     wallsCtx.arc(wall.x2, wall.y2, 4, 0, Math.PI * 2);
     wallsCtx.fill();
+
+    wallsCtx.restore();
 
     // Бейдж разрушения / удаления стены по центру
     if (isHovered) {
@@ -477,6 +569,7 @@ function drawWalls() {
     wallsCtx.restore();
   }
 }
+window.drawWalls = drawWalls;
 
 // ---------------- Pan & Zoom Холста ----------------
 function updateTransform() {
@@ -2223,7 +2316,7 @@ function createObjectElement(obj) {
   const objElev = Number(obj.elevationFt) || 0;
   const objTop = objElev + (Number(obj.heightFt) || 5);
   const activeElev = Number(state.activeElevationFt) || 0;
-  if (state.isolateLevel && !(objElev <= activeElev + 5 && objTop > activeElev)) {
+  if (state.isolateLevel && !(objElev <= activeElev && objTop > activeElev)) {
     el.classList.add('token-other-level');
   }
   el.dataset.objId = obj.id;
@@ -2332,6 +2425,7 @@ socket.on('walls_updated', ({ walls }) => {
 socket.on('levels_updated', ({ levels }) => {
   if (Array.isArray(levels) && levels.length > 0) {
     state.levels = levels;
+    drawWalls();
     if (window.Vtt3D) window.Vtt3D.requestSync();
   }
 });
@@ -2341,6 +2435,7 @@ socket.on('block3d_created', (block) => {
   if (block && !state.blocks3d.some((b) => b.id === block.id)) {
     state.blocks3d.push(block);
   }
+  drawWalls();
   if (window.VttLighting) window.VttLighting.requestRender();
   if (window.Vtt3D) window.Vtt3D.requestSync();
 });
@@ -2349,12 +2444,14 @@ socket.on('block3d_updated', (block) => {
   if (!Array.isArray(state.blocks3d)) state.blocks3d = [];
   const idx = state.blocks3d.findIndex((b) => b.id === block?.id);
   if (idx !== -1) state.blocks3d[idx] = block;
+  drawWalls();
   if (window.VttLighting) window.VttLighting.requestRender();
   if (window.Vtt3D) window.Vtt3D.requestSync();
 });
 
 socket.on('block3d_deleted', ({ id }) => {
   state.blocks3d = (state.blocks3d || []).filter((b) => b.id !== id);
+  drawWalls();
   if (window.VttLighting) window.VttLighting.requestRender();
   if (window.Vtt3D) window.Vtt3D.requestSync();
 });
