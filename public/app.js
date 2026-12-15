@@ -51,6 +51,7 @@ const state = {
   draggingTokenId: null,
   dragOffset: { x: 0, y: 0 },
   tokenOriginalPos: { x: 0, y: 0 },
+  tokenOriginalElev: 0,
 
   draggingObjectId: null,
   objDragOffset: { x: 0, y: 0 },
@@ -1028,18 +1029,44 @@ window.addEventListener('mousemove', (e) => {
 
     const token = state.tokens.find((t) => t.id === state.draggingTokenId);
     if (token) {
+      if (targetX === token.x && targetY === token.y) {
+        return;
+      }
+
       const isCombatActiveNow = state.combat && state.combat.active && !state.combat.isPaused;
+      const dmBypassAll = state.userRole === 'dm' && !isCombatActiveNow && e.altKey;
       const dmBypassWalls = state.userRole === 'dm' && !isCombatActiveNow;
+      const tokenSizePx = (token.size || 1) * state.map.gridSize;
+      const prevStepCenter = { x: token.x + tokenSizePx / 2, y: token.y + tokenSizePx / 2 };
+      const origCenter = { x: state.tokenOriginalPos.x + tokenSizePx / 2, y: state.tokenOriginalPos.y + tokenSizePx / 2 };
+      const newCenter = { x: targetX + tokenSizePx / 2, y: targetY + tokenSizePx / 2 };
 
-      // Проверка столкновения со стенами (до начала боя или на паузе Мастер может свободно переносить токены сквозь стены)
+      // Проверка столкновения со стенами (до начала боя или на паузе Мастер может переносить токены сквозь 2D-стены)
       if (state.collisionEnabled && !dmBypassWalls) {
-        const tokenSizePx = (token.size || 1) * state.map.gridSize;
-        const oldCenter = { x: state.tokenOriginalPos.x + tokenSizePx / 2, y: state.tokenOriginalPos.y + tokenSizePx / 2 };
-        const newCenter = { x: targetX + tokenSizePx / 2, y: targetY + tokenSizePx / 2 };
-
-        if (checkPathIntersectsWall(oldCenter.x, oldCenter.y, newCenter.x, newCenter.y, token.elevationFt || 0)) {
+        if (checkPathIntersectsWall(origCenter.x, origCenter.y, newCenter.x, newCenter.y, token.elevationFt || 0)) {
           flashCollisionWarning();
           return; // Блокируем перемещение сквозь стену!
+        }
+      }
+
+      // Проверка коллизии 3D-объектов и лестниц (правильная сторона входа + средняя высота ступенек; Alt у DM обходит)
+      if (state.collisionEnabled && !dmBypassAll) {
+        const res3d = evaluate3dMovementAndStairs(
+          prevStepCenter.x,
+          prevStepCenter.y,
+          newCenter.x,
+          newCenter.y,
+          token,
+          Number(token.elevationFt) || 0
+        );
+        if (res3d.blocked) {
+          flashCollisionWarning(res3d.reason);
+          return;
+        }
+        if (res3d.nextElevationFt !== undefined && res3d.nextElevationFt !== (Number(token.elevationFt) || 0)) {
+          token.elevationFt = res3d.nextElevationFt;
+          updateTokenElevationBadge(token);
+          if (window.Vtt3D) window.Vtt3D.requestSync();
         }
       }
 
@@ -1295,14 +1322,21 @@ window.addEventListener('mouseup', () => {
       const remSpeed = combatant ? (combatant.remainingSpeed !== undefined ? combatant.remainingSpeed : combatant.speed) : (token.speed || 30);
 
       if (isCombatActive && distFeet > remSpeed) {
-        // Превышена скорость: возвращаем токен на исходную клетку
+        // Превышена скорость: возвращаем токен на исходную клетку и высоту
         token.x = state.tokenOriginalPos.x;
         token.y = state.tokenOriginalPos.y;
+        token.elevationFt = state.tokenOriginalElev;
+        updateTokenElevationBadge(token);
         updateTokenDomPosition(token);
         showToast(`🚫 Превышена скорость! Требуется: ${distFeet} ft, а осталось: ${remSpeed} ft.`, 'warning');
-      } else if (distFeet > 0) {
-        // Движение подтверждено: отправляем на сервер
-        socket.emit('token_move', { id: token.id, x: token.x, y: token.y });
+      } else if (distFeet > 0 || (Number(token.elevationFt) || 0) !== (Number(state.tokenOriginalElev) || 0)) {
+        // Движение подтверждено: отправляем на сервер вместе с высотой на лестнице/ярусе
+        socket.emit('token_move', {
+          id: token.id,
+          x: token.x,
+          y: token.y,
+          elevationFt: Number(token.elevationFt) || 0
+        });
       }
     }
 
@@ -1430,14 +1464,219 @@ function checkPathIntersectsWall(startX, startY, endX, endY, tokenElevationFt = 
 }
 
 let flashTimeout = null;
-function flashCollisionWarning() {
-  toolHintText.textContent = '🚫 Стена блокирует перемещение токена!';
+function flashCollisionWarning(message = '🚫 Стена блокирует перемещение токена!') {
+  toolHintText.textContent = message;
   toolHintText.style.color = '#ef4444';
   if (flashTimeout) clearTimeout(flashTimeout);
   flashTimeout = setTimeout(() => {
     updateHud();
     toolHintText.style.color = '';
-  }, 1400);
+  }, 1600);
+}
+
+// ---------------- Коллизия 3D-объектов и подъём по лестницам ----------------
+function worldToBlockLocal(px, py, b) {
+  const rot = Number(b.rotY) || 0;
+  const c = Math.cos(rot);
+  const s = Math.sin(rot);
+  const dx = px - b.x;
+  const dy = py - b.y;
+  return {
+    lx: dx * c - dy * s,
+    ly: dx * s + dy * c
+  };
+}
+
+function isPointInRect(pt, r) {
+  return pt.lx >= r.minX && pt.lx <= r.maxX && pt.ly >= r.minY && pt.ly <= r.maxY;
+}
+
+// Возвращает первую пересечённую грань прямоугольника ('left' | 'right' | 'bottom' | 'top') по ходу отрезка p0 -> p1
+function getFirstRectEdgeHit(p0, p1, r) {
+  const dx = p1.lx - p0.lx;
+  const dy = p1.ly - p0.ly;
+  const candidates = [];
+
+  const testVertical = (edgeX, edgeName) => {
+    if (Math.abs(dx) < 1e-6) return;
+    const t = (edgeX - p0.lx) / dx;
+    if (t >= 0 && t <= 1) {
+      const yHit = p0.ly + t * dy;
+      if (yHit >= r.minY - 1e-4 && yHit <= r.maxY + 1e-4) {
+        candidates.push({ t, edge: edgeName });
+      }
+    }
+  };
+
+  const testHorizontal = (edgeY, edgeName) => {
+    if (Math.abs(dy) < 1e-6) return;
+    const t = (edgeY - p0.ly) / dy;
+    if (t >= 0 && t <= 1) {
+      const xHit = p0.lx + t * dx;
+      if (xHit >= r.minX - 1e-4 && xHit <= r.maxX + 1e-4) {
+        candidates.push({ t, edge: edgeName });
+      }
+    }
+  };
+
+  testVertical(r.minX, 'left');
+  testVertical(r.maxX, 'right');
+  testHorizontal(r.minY, 'bottom');
+  testHorizontal(r.maxY, 'top');
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a.t - b.t);
+  return candidates[0].edge;
+}
+
+function getStairsStepElevationFt(b, ly, tokenSizePx) {
+  const dPx = Math.max(20, Number(b.dPx) || 100);
+  const hd = dPx / 2;
+  const bBase = Number(b.zFt) || 0;
+  const bH = Math.max(5, Number(b.hFt) || 10);
+  const steps = 5;
+  const halfSpan = Math.min(hd, (tokenSizePx || 50) * 0.42);
+  const tokMinY = Math.max(-hd, ly - halfSpan);
+  const tokMaxY = Math.min(hd, ly + halfSpan);
+
+  const matched = [];
+  for (let i = 0; i < steps; i++) {
+    const s0 = -hd + (i / steps) * dPx;
+    const s1 = -hd + ((i + 1) / steps) * dPx;
+    if (s1 >= tokMinY && s0 <= tokMaxY) {
+      matched.push(bBase + ((i + 1) / steps) * bH);
+    }
+  }
+  if (matched.length === 0) {
+    const idx = Math.max(0, Math.min(steps - 1, Math.floor(((ly + hd) / dPx) * steps)));
+    matched.push(bBase + ((idx + 1) / steps) * bH);
+  }
+  const avg = matched.reduce((acc, v) => acc + v, 0) / matched.length;
+  return Math.round(avg * 10) / 10;
+}
+
+function evaluate3dMovementAndStairs(prevCx, prevCy, nextCx, nextCy, token, prevElevFt) {
+  const blocks = state.blocks3d || [];
+  if (blocks.length === 0) return { blocked: false };
+
+  const gs = state.map.gridSize || 50;
+  const tokenSizePx = (token.size || 1) * gs;
+  const pad = Math.min(18, tokenSizePx * 0.3);
+
+  // 1. Запрет залезания на любые НЕ-лестничные 3D-объекты (блоки, башни, платформы)
+  for (const b of blocks) {
+    if (b.type === 'stairs') continue;
+    const bBase = Number(b.zFt) || 0;
+    const bTop = bBase + Math.max(5, Number(b.hFt) || 10);
+    if (prevElevFt >= bTop - 1 || prevElevFt + 5 <= bBase + 1) continue;
+
+    const hw = Math.max(20, Number(b.wPx) || 100) / 2;
+    const hd = Math.max(20, Number(b.dPx) || 100) / 2;
+
+    if (b.type === 'pillar') {
+      const rad = Math.min(hw, hd) + pad;
+      const distSeg = distanceToSegment(b.x, b.y, prevCx, prevCy, nextCx, nextCy);
+      if (distSeg < rad) {
+        const dPrev = Math.hypot(prevCx - b.x, prevCy - b.y);
+        const dNext = Math.hypot(nextCx - b.x, nextCy - b.y);
+        // Разрешаем только выйти наружу, если уже внутри, но запрещаем заходить/двигаться глубже
+        if (dPrev >= rad * 0.9 || dNext < dPrev) {
+          return { blocked: true, reason: '🚫 На этот 3D-объект пока нельзя залезать!' };
+        }
+      }
+    } else {
+      const r = { minX: -hw - pad, maxX: hw + pad, minY: -hd - pad, maxY: hd + pad };
+      const p0 = worldToBlockLocal(prevCx, prevCy, b);
+      const p1 = worldToBlockLocal(nextCx, nextCy, b);
+      const p0In = isPointInRect(p0, r);
+      const p1In = isPointInRect(p1, r);
+      if ((p0In && p1In) || (!p0In && (p1In || getFirstRectEdgeHit(p0, p1, r)))) {
+        return { blocked: true, reason: '🚫 На этот 3D-объект пока нельзя залезать!' };
+      }
+    }
+  }
+
+  // 2. Лестницы: проверка стороны входа/выхода и расчёт средней арифметической ступенек
+  let nextElevationFt;
+  for (const b of blocks) {
+    if (b.type !== 'stairs') continue;
+    const bBase = Number(b.zFt) || 0;
+    const bTop = bBase + Math.max(5, Number(b.hFt) || 10);
+    if (prevElevFt >= bTop + 3) continue; // Летит высоко над лестницей
+
+    const hw = Math.max(20, Number(b.wPx) || 100) / 2;
+    const hd = Math.max(20, Number(b.dPx) || 100) / 2;
+    const inPadX = Math.min(hw * 0.45, pad * 0.55);
+    const inPadY = Math.min(hd * 0.35, pad * 0.55);
+    const r = { minX: -hw - inPadX, maxX: hw + inPadX, minY: -hd - inPadY, maxY: hd + inPadY };
+
+    const p0 = worldToBlockLocal(prevCx, prevCy, b);
+    const p1 = worldToBlockLocal(nextCx, nextCy, b);
+    const p0In = isPointInRect(p0, r);
+    const p1In = isPointInRect(p1, r);
+    const hitEdge = getFirstRectEdgeHit(p0, p1, r);
+
+    if (!p0In && !p1In && !hitEdge) continue;
+
+    if (!p0In) {
+      if (hitEdge === 'left' || hitEdge === 'right') {
+        return { blocked: true, reason: '🚫 Сбоку к лестнице не подойти — заходите со стороны ступенек!' };
+      }
+      if (hitEdge === 'top') {
+        if (Math.abs(prevElevFt - bTop) > 4.5) {
+          return { blocked: true, reason: '🚫 Неправильная сторона лестницы — подойдите со стороны нижних ступенек!' };
+        }
+      } else if (hitEdge === 'bottom') {
+        if (Math.abs(prevElevFt - bBase) > 4.5) {
+          return { blocked: true, reason: '🚫 Высота не совпадает со входом лестницы!' };
+        }
+      }
+
+      if (p1In) {
+        nextElevationFt = getStairsStepElevationFt(b, p1.ly, tokenSizePx);
+      } else if (hitEdge === 'bottom') {
+        nextElevationFt = bTop;
+      } else if (hitEdge === 'top') {
+        nextElevationFt = bBase;
+      }
+    } else {
+      if (p1In) {
+        nextElevationFt = getStairsStepElevationFt(b, p1.ly, tokenSizePx);
+      } else {
+        if (hitEdge === 'left' || hitEdge === 'right') {
+          return { blocked: true, reason: '🚫 По лестнице можно идти только вдоль ступенек, сбоку бортик!' };
+        }
+        if (hitEdge === 'top') {
+          if (prevElevFt < bTop - 4.5 && p0.ly < 0) {
+            return { blocked: true, reason: '🚫 Сначала поднимитесь по ступенькам до верха лестницы!' };
+          }
+          nextElevationFt = bTop;
+        } else if (hitEdge === 'bottom') {
+          nextElevationFt = bBase;
+        }
+      }
+    }
+  }
+
+  return { blocked: false, nextElevationFt };
+}
+
+function updateTokenElevationBadge(token) {
+  const el = document.querySelector(`[data-token-id="${token.id}"]`);
+  if (!el) return;
+  let badge = el.querySelector('.token-elev-badge');
+  const elevFt = Number(token.elevationFt) || 0;
+  if (elevFt === 0) {
+    if (badge) badge.remove();
+    return;
+  }
+  if (!badge) {
+    badge = document.createElement('span');
+    el.appendChild(badge);
+  }
+  badge.className = `token-elev-badge ${elevFt > 0 ? 'elev-up' : 'elev-down'}`;
+  badge.textContent = elevFt > 0 ? `🪽 +${elevFt} ft` : `🕳️ ${elevFt} ft`;
+  badge.title = `Высота токена: ${elevFt} ft`;
 }
 
 // ---------------- Механика Укрытий (D&D 5e Cover Raycast) ----------------
@@ -2246,6 +2485,7 @@ function createTokenElement(token) {
       e.stopPropagation();
       state.draggingTokenId = token.id;
       state.tokenOriginalPos = { x: token.x, y: token.y };
+      state.tokenOriginalElev = Number(token.elevationFt) || 0;
       const worldPos = screenToWorld(e.clientX, e.clientY);
       state.dragOffset.x = worldPos.x - token.x;
       state.dragOffset.y = worldPos.y - token.y;

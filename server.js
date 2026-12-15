@@ -1578,8 +1578,11 @@ io.on('connection', (socket) => {
       token.remainingSpeed = activeCombatant.remainingSpeed;
       token.x = x;
       token.y = y;
+      if (elevationFt !== undefined && Number.isFinite(Number(elevationFt))) {
+        token.elevationFt = Math.round(Number(elevationFt) * 10) / 10;
+      }
 
-      io.in(targetRoomId).emit('token_moved', { id, x, y });
+      io.in(targetRoomId).emit('token_moved', { id, x, y, elevationFt: token.elevationFt });
       io.in(targetRoomId).emit('combat_updated', room.combat);
       saveRoom(targetRoomId);
       return;
@@ -1592,7 +1595,7 @@ io.on('connection', (socket) => {
       token.x = x;
       token.y = y;
       if (elevationFt !== undefined && Number.isFinite(Number(elevationFt))) {
-        token.elevationFt = Math.round(Number(elevationFt) / 5) * 5;
+        token.elevationFt = Math.round(Number(elevationFt) * 10) / 10;
       }
       if (scene) {
         emitToScene(targetRoomId, scene.id, 'token_moved', { id, x, y, elevationFt: token.elevationFt }, socket.id);
@@ -1620,7 +1623,7 @@ io.on('connection', (socket) => {
     token.x = x;
     token.y = y;
     if (elevationFt !== undefined && Number.isFinite(Number(elevationFt))) {
-      token.elevationFt = Math.round(Number(elevationFt) / 5) * 5;
+      token.elevationFt = Math.round(Number(elevationFt) * 10) / 10;
     }
     if (scene) {
       emitToScene(targetRoomId, scene.id, 'token_moved', { id, x, y, elevationFt: token.elevationFt }, socket.id);
@@ -1910,7 +1913,7 @@ io.on('connection', (socket) => {
       name: tokenData.name || 'Безымянный',
       x: tokenData.x || 100,
       y: tokenData.y || 100,
-      elevationFt: Number.isFinite(rawElev) ? Math.round(rawElev / 5) * 5 : 0,
+      elevationFt: Number.isFinite(rawElev) ? Math.round(rawElev * 10) / 10 : 0,
       size: tokenData.size || 1,
       color: tokenData.color || '#10b981',
       avatar: tokenData.avatar || '',
@@ -1948,7 +1951,7 @@ io.on('connection', (socket) => {
       const nextPatch = { ...tokenData };
       if (nextPatch.elevationFt !== undefined) {
         const parsedElev = Number(nextPatch.elevationFt);
-        nextPatch.elevationFt = Number.isFinite(parsedElev) ? Math.round(parsedElev / 5) * 5 : 0;
+        nextPatch.elevationFt = Number.isFinite(parsedElev) ? Math.round(parsedElev * 10) / 10 : 0;
       }
       tokensArr[tokenIndex] = { ...tokensArr[tokenIndex], ...nextPatch };
       if (scene) {
