@@ -374,8 +374,66 @@ function drawGrid() {
   }
 }
 
+// ---------------- Отрисовка пола выбранного яруса (с вырезами под лестницы) ----------------
+function drawActiveLevelFloorOn2D() {
+  const activeElev = Number(state.activeElevationFt) || 0;
+  if (activeElev === 0) return;
+  const lvl = (state.levels || []).find((l) => l.elevationFt === activeElev);
+  if (!lvl || !lvl.hasFloor) return;
+
+  const w = wallsCanvas.width;
+  const h = wallsCanvas.height;
+  const stairsOpenings = (state.blocks3d || []).filter((b) => {
+    if (b.type !== 'stairs') return false;
+    const bBase = Number(b.zFt) || 0;
+    const bTop = bBase + Math.max(5, Number(b.hFt) || 10);
+    return bBase < activeElev && bTop >= activeElev;
+  });
+
+  wallsCtx.save();
+  wallsCtx.beginPath();
+  wallsCtx.rect(0, 0, w, h);
+
+  // Вырезаем проёмы над лестницами (для rule 'evenodd')
+  for (const b of stairsOpenings) {
+    const hw = Math.max(20, Number(b.wPx) || 100) / 2;
+    const hd = Math.max(20, Number(b.dPx) || 100) / 2;
+    const rot = -(Number(b.rotY) || 0);
+    const cos = Math.cos(rot);
+    const sin = Math.sin(rot);
+    const pts = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([lx, ly]) => ({
+      x: b.x + lx * cos - ly * sin,
+      y: b.y + lx * sin + ly * cos
+    }));
+    wallsCtx.moveTo(pts[0].x, pts[0].y);
+    wallsCtx.lineTo(pts[1].x, pts[1].y);
+    wallsCtx.lineTo(pts[2].x, pts[2].y);
+    wallsCtx.lineTo(pts[3].x, pts[3].y);
+    wallsCtx.closePath();
+  }
+
+  wallsCtx.fillStyle = activeElev > 0 ? 'rgba(180, 120, 48, 0.22)' : 'rgba(99, 102, 241, 0.2)';
+  wallsCtx.fill('evenodd');
+
+  // Контур проёмов над лестницами
+  for (const b of stairsOpenings) {
+    const hw = Math.max(20, Number(b.wPx) || 100) / 2;
+    const hd = Math.max(20, Number(b.dPx) || 100) / 2;
+    wallsCtx.save();
+    wallsCtx.translate(b.x, b.y);
+    wallsCtx.rotate(-(Number(b.rotY) || 0));
+    wallsCtx.strokeStyle = '#fbbf24';
+    wallsCtx.lineWidth = 2;
+    wallsCtx.setLineDash([5, 4]);
+    wallsCtx.strokeRect(-hw, -hd, hw * 2, hd * 2);
+    wallsCtx.restore();
+  }
+  wallsCtx.restore();
+}
+
 // ---------------- Отрисовка 3D-блоков и лестниц на 2D-карте ----------------
 function drawBlocks3dOn2D() {
+  drawActiveLevelFloorOn2D();
   const blocks = state.blocks3d || [];
   if (blocks.length === 0) return;
 
@@ -1068,6 +1126,9 @@ window.addEventListener('mousemove', (e) => {
           updateTokenElevationBadge(token);
           if (window.Vtt3D) window.Vtt3D.requestSync();
         }
+        if (res3d.fellNote) {
+          flashCollisionWarning(res3d.fellNote, '#38bdf8');
+        }
       }
 
       token.x = targetX;
@@ -1464,14 +1525,53 @@ function checkPathIntersectsWall(startX, startY, endX, endY, tokenElevationFt = 
 }
 
 let flashTimeout = null;
-function flashCollisionWarning(message = '🚫 Стена блокирует перемещение токена!') {
+function flashCollisionWarning(message = '🚫 Стена блокирует перемещение токена!', color = '#ef4444') {
   toolHintText.textContent = message;
-  toolHintText.style.color = '#ef4444';
+  toolHintText.style.color = color;
   if (flashTimeout) clearTimeout(flashTimeout);
   flashTimeout = setTimeout(() => {
     updateHud();
     toolHintText.style.color = '';
-  }, 1600);
+  }, 2000);
+}
+
+function findSupportSurfaceBelow(cx, cy, currentElevFt) {
+  const levels = state.levels || [{ elevationFt: 0, hasFloor: true }];
+  let bestSupport = -Infinity;
+
+  // 1. Ярусы, на которых создан пол (и 0 ft по умолчанию)
+  for (const lvl of levels) {
+    const hasFloor = lvl.elevationFt === 0 ? (lvl.hasFloor !== false) : !!lvl.hasFloor;
+    if (!hasFloor) continue;
+    const elev = Number(lvl.elevationFt) || 0;
+    if (elev <= currentElevFt + 0.5 && elev > bestSupport) {
+      bestSupport = elev;
+    }
+  }
+  if (bestSupport === -Infinity) bestSupport = 0;
+
+  // 2. Верхние грани 3D-объектов под ногами
+  for (const b of (state.blocks3d || [])) {
+    if (b.type === 'stairs') continue;
+    const bBase = Number(b.zFt) || 0;
+    const bTop = bBase + Math.max(5, Number(b.hFt) || 10);
+    if (bTop > currentElevFt + 0.5) continue;
+
+    const hw = Math.max(20, Number(b.wPx) || 100) / 2;
+    const hd = Math.max(20, Number(b.dPx) || 100) / 2;
+    if (b.type === 'pillar') {
+      if (Math.hypot(cx - b.x, cy - b.y) <= Math.min(hw, hd) + 6 && bTop > bestSupport) {
+        bestSupport = bTop;
+      }
+    } else {
+      const p = worldToBlockLocal(cx, cy, b);
+      if (Math.abs(p.lx) <= hw + 6 && Math.abs(p.ly) <= hd + 6 && bTop > bestSupport) {
+        bestSupport = bTop;
+      }
+    }
+  }
+
+  return bestSupport;
 }
 
 // ---------------- Коллизия 3D-объектов и подъём по лестницам ----------------
@@ -1598,6 +1698,7 @@ function evaluate3dMovementAndStairs(prevCx, prevCy, nextCx, nextCy, token, prev
 
   // 2. Лестницы: проверка стороны входа/выхода и расчёт средней арифметической ступенек
   let nextElevationFt;
+  let onStairsNow = false;
   for (const b of blocks) {
     if (b.type !== 'stairs') continue;
     const bBase = Number(b.zFt) || 0;
@@ -1633,6 +1734,7 @@ function evaluate3dMovementAndStairs(prevCx, prevCy, nextCx, nextCy, token, prev
       }
 
       if (p1In) {
+        onStairsNow = true;
         nextElevationFt = getStairsStepElevationFt(b, p1.ly, tokenSizePx);
       } else if (hitEdge === 'bottom') {
         nextElevationFt = bTop;
@@ -1641,6 +1743,7 @@ function evaluate3dMovementAndStairs(prevCx, prevCy, nextCx, nextCy, token, prev
       }
     } else {
       if (p1In) {
+        onStairsNow = true;
         nextElevationFt = getStairsStepElevationFt(b, p1.ly, tokenSizePx);
       } else {
         if (hitEdge === 'left' || hitEdge === 'right') {
@@ -1658,7 +1761,18 @@ function evaluate3dMovementAndStairs(prevCx, prevCy, nextCx, nextCy, token, prev
     }
   }
 
-  return { blocked: false, nextElevationFt };
+  // 3. Гравитация / проверка наличия пола: без «Полёта» и без пола под ногами токен не зависает в воздухе!
+  let fellNote = null;
+  if (!onStairsNow && !token.isFlying) {
+    const targetElev = nextElevationFt !== undefined ? nextElevationFt : prevElevFt;
+    const supportFt = findSupportSurfaceBelow(nextCx, nextCy, targetElev);
+    if (targetElev - supportFt > 1.5) {
+      nextElevationFt = supportFt;
+      fellNote = `⬇️ На ${targetElev > 0 ? '+' : ''}${targetElev} ft нет пола — спуск на ${supportFt > 0 ? '+' : ''}${supportFt} ft (создайте «🪵 Пол» в 3D или включите Полёт)`;
+    }
+  }
+
+  return { blocked: false, nextElevationFt, fellNote };
 }
 
 function updateTokenElevationBadge(token) {
@@ -5089,6 +5203,10 @@ function showTokenContextMenu(clientX, clientY, tokenId) {
   if (hiddenEl) {
     hiddenEl.textContent = token.hidden ? '🥷 Скрыт от игроков (Засада): ДА' : '🥷 Скрыт от игроков (Засада): НЕТ';
   }
+  const flyEl = document.getElementById('ctx-toggle-flying');
+  if (flyEl) {
+    flyEl.textContent = token.isFlying ? '🕊️ Полёт (парит в воздухе): ДА' : '🕊️ Полёт (парит в воздухе): НЕТ';
+  }
   if (window.VttDrawFx) window.VttDrawFx.renderContextConditions(token);
 
   tokenCtxMenu.style.left = `${clientX + 5}px`;
@@ -5162,10 +5280,17 @@ function modifyTokenElevation(delta) {
   const token = state.tokens.find((t) => t.id === state.contextTokenId);
   if (!token) return;
   const nextElev = (Math.round((Number(token.elevationFt) || 0) / 5) * 5) + delta;
+  const gs = state.map.gridSize || 50;
+  const sz = (token.size || 1) * gs;
+  const support = findSupportSurfaceBelow(token.x + sz / 2, token.y + sz / 2, nextElev);
+  const autoFly = nextElev > support + 1.5 ? true : !!token.isFlying;
   token.elevationFt = nextElev;
-  socket.emit('token_update', { id: token.id, elevationFt: nextElev });
+  token.isFlying = nextElev === 0 ? false : autoFly;
+  socket.emit('token_update', { id: token.id, elevationFt: nextElev, isFlying: token.isFlying });
   const elevEl = document.getElementById('ctx-token-elev');
   if (elevEl) elevEl.textContent = `⛰️ ${nextElev > 0 ? '+' : ''}${nextElev} ft`;
+  const flyEl = document.getElementById('ctx-toggle-flying');
+  if (flyEl) flyEl.textContent = token.isFlying ? '🕊️ Полёт (парит в воздухе): ДА' : '🕊️ Полёт (парит в воздухе): НЕТ';
   renderTokens();
   if (window.VttLighting) window.VttLighting.requestRender();
   if (window.Vtt3D) window.Vtt3D.requestSync();
@@ -5175,6 +5300,35 @@ const ctxElevSub5 = document.getElementById('ctx-elev-sub5');
 const ctxElevAdd5 = document.getElementById('ctx-elev-add5');
 if (ctxElevSub5) ctxElevSub5.addEventListener('click', () => modifyTokenElevation(-5));
 if (ctxElevAdd5) ctxElevAdd5.addEventListener('click', () => modifyTokenElevation(5));
+
+const ctxToggleFlying = document.getElementById('ctx-toggle-flying');
+if (ctxToggleFlying) {
+  ctxToggleFlying.addEventListener('click', () => {
+    if (!state.contextTokenId || state.userRole !== 'dm') return;
+    const token = state.tokens.find((t) => t.id === state.contextTokenId);
+    if (!token) return;
+    const nextFly = !token.isFlying;
+    token.isFlying = nextFly;
+    if (!nextFly) {
+      const gs = state.map.gridSize || 50;
+      const sz = (token.size || 1) * gs;
+      const support = findSupportSurfaceBelow(token.x + sz / 2, token.y + sz / 2, Number(token.elevationFt) || 0);
+      if ((Number(token.elevationFt) || 0) > support + 1.5) {
+        token.elevationFt = support;
+      }
+    }
+    socket.emit('token_update', { id: token.id, isFlying: token.isFlying, elevationFt: token.elevationFt });
+    ctxToggleFlying.textContent = token.isFlying ? '🕊️ Полёт (парит в воздухе): ДА' : '🕊️ Полёт (парит в воздухе): НЕТ';
+    const elevEl = document.getElementById('ctx-token-elev');
+    if (elevEl) {
+      const ev = Number(token.elevationFt) || 0;
+      elevEl.textContent = `⛰️ ${ev > 0 ? '+' : ''}${ev} ft`;
+    }
+    renderTokens();
+    if (window.VttLighting) window.VttLighting.requestRender();
+    if (window.Vtt3D) window.Vtt3D.requestSync();
+  });
+}
 
 const ctxToggleHidden = document.getElementById('ctx-toggle-hidden');
 if (ctxToggleHidden) {

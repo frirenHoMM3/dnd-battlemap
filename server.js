@@ -844,7 +844,7 @@ function getInitialRoomState(roomId = 'default') {
       dmSeeAll: true
     },
     levels: [
-      { id: 'lvl-0', name: 'Уровень 0 (0 ft)', elevationFt: 0, heightFt: 10 }
+      { id: 'lvl-0', name: 'Уровень 0 (0 ft)', elevationFt: 0, heightFt: 10, hasFloor: true }
     ],
     blocks3d: [],
     drawings: [],
@@ -869,7 +869,7 @@ function getInitialRoomState(roomId = 'default') {
         objects: [],
         drawings: [],
         levels: [
-          { id: 'lvl-0', name: 'Уровень 0 (0 ft)', elevationFt: 0, heightFt: 10 }
+          { id: 'lvl-0', name: 'Уровень 0 (0 ft)', elevationFt: 0, heightFt: 10, hasFloor: true }
         ],
         blocks3d: [],
         lighting: {
@@ -995,7 +995,12 @@ function ensureSceneDefaults(scene, fallbackRoom) {
   if (!Array.isArray(scene.objects)) scene.objects = [];
   if (!Array.isArray(scene.drawings)) scene.drawings = [];
   if (!Array.isArray(scene.levels) || scene.levels.length === 0) {
-    scene.levels = [{ id: 'lvl-0', name: 'Уровень 0 (0 ft)', elevationFt: 0, heightFt: 10 }];
+    scene.levels = [{ id: 'lvl-0', name: 'Уровень 0 (0 ft)', elevationFt: 0, heightFt: 10, hasFloor: true }];
+  } else {
+    scene.levels = scene.levels.map((l) => ({
+      ...l,
+      hasFloor: l.elevationFt === 0 ? (l.hasFloor !== false) : !!l.hasFloor
+    }));
   }
   if (!Array.isArray(scene.blocks3d)) scene.blocks3d = [];
   scene.lighting = {
@@ -1914,6 +1919,7 @@ io.on('connection', (socket) => {
       x: tokenData.x || 100,
       y: tokenData.y || 100,
       elevationFt: Number.isFinite(rawElev) ? Math.round(rawElev * 10) / 10 : 0,
+      isFlying: !!tokenData.isFlying,
       size: tokenData.size || 1,
       color: tokenData.color || '#10b981',
       avatar: tokenData.avatar || '',
@@ -2834,11 +2840,13 @@ io.on('connection', (socket) => {
     const normalized = levels.map((lvl, idx) => {
       const elev = Math.round((Number(lvl.elevationFt) || 0) / 5) * 5;
       const h = Math.max(5, Math.round((Number(lvl.heightFt) || 5) / 5) * 5);
+      const hasFloor = elev === 0 ? (lvl.hasFloor !== false) : !!lvl.hasFloor;
       return {
         id: String(lvl.id || `lvl-${elev}-${idx}`),
         name: String(lvl.name || (elev === 0 ? 'Земля (0 ft)' : `Ярус ${elev > 0 ? '+' : ''}${elev} ft`)).trim(),
         elevationFt: elev,
-        heightFt: h
+        heightFt: h,
+        hasFloor
       };
     }).sort((a, b) => a.elevationFt - b.elevationFt);
 

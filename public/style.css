@@ -4935,3 +4935,9 @@ body.role-is-player .dm-only-tool {
   color: #94a3b8;
   pointer-events: none;
 }
+
+#btn-3d-toggle-floor.has-floor {
+  background: rgba(180, 83, 9, 0.45);
+  border-color: #f59e0b;
+  color: #fde68a;
+}

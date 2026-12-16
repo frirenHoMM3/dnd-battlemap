@@ -227,7 +227,8 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
       tok.x = newX;
       tok.y = newY;
       tok.elevationFt = newElev;
-      window.socket.emit('token_update', { id: tok.id, x: newX, y: newY, elevationFt: newElev });
+      if (newElev !== 0) tok.isFlying = true;
+      window.socket.emit('token_update', { id: tok.id, x: newX, y: newY, elevationFt: newElev, isFlying: tok.isFlying });
       if (typeof renderTokens === 'function') renderTokens();
       if (window.VttLighting) window.VttLighting.requestRender();
       updateReadout(`Токен "${tok.name}": ярус ${newElev > 0 ? '+' : ''}${newElev} ft`);
@@ -314,9 +315,24 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
       activeLvlBadge.textContent = `${activeElev > 0 ? '+' : ''}${activeElev} ft`;
     }
 
+    const activeLvlObj = levels.find((l) => l.elevationFt === activeElev);
+    const activeHasFloor = activeLvlObj ? (activeLvlObj.elevationFt === 0 ? activeLvlObj.hasFloor !== false : !!activeLvlObj.hasFloor) : (activeElev === 0);
+    const btnToggleFloor = document.getElementById('btn-3d-toggle-floor');
+    if (btnToggleFloor) {
+      btnToggleFloor.classList.toggle('has-floor', activeHasFloor);
+      if (activeElev === 0) {
+        btnToggleFloor.textContent = '🪵 Пол (база)';
+        btnToggleFloor.disabled = true;
+      } else {
+        btnToggleFloor.disabled = false;
+        btnToggleFloor.textContent = activeHasFloor ? '🪵 Пол: ЕСТЬ' : '🪵 Пол: НЕТ';
+      }
+    }
+
     levelsListEl.innerHTML = '';
     levels.forEach((lvl) => {
       const isAct = lvl.elevationFt === activeElev;
+      const hasFloor = lvl.elevationFt === 0 ? (lvl.hasFloor !== false) : !!lvl.hasFloor;
       const tokCount = tokens.filter((t) => {
         if (!dm && window.VttLighting && !window.VttLighting.isTokenVisibleToPlayer(t)) return false;
         return Math.round((Number(t.elevationFt) || 0) / 5) * 5 === lvl.elevationFt;
@@ -325,10 +341,11 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `vtt-3d-lvl-btn ${isAct ? 'active' : ''}`;
-      btn.title = `${lvl.name} (${lvl.elevationFt} ft) — нажмите чтобы переключить ярус`;
+      btn.title = `${lvl.name} (${lvl.elevationFt} ft) — ${hasFloor ? 'Пол есть' : 'Без пола (воздух)'}`;
 
       const lbl = document.createElement('span');
-      lbl.textContent = `${lvl.elevationFt > 0 ? '+' : ''}${lvl.elevationFt}ft${tokCount > 0 ? ` (${tokCount})` : ''}`;
+      const floorMark = (lvl.elevationFt !== 0 && hasFloor) ? '🟫' : '';
+      lbl.textContent = `${floorMark}${lvl.elevationFt > 0 ? '+' : ''}${lvl.elevationFt}ft${tokCount > 0 ? ` (${tokCount})` : ''}`;
       btn.appendChild(lbl);
 
       if (dm && lvl.elevationFt !== 0 && levels.length > 1) {
@@ -384,26 +401,87 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
       });
     }
 
-    // 1. Плоскости ярусов (кликабельны для переключения яруса!)
+    // 1. Плоскости ярусов + перекрытия пола с проёмами под лестницы!
     levels.forEach((lvl) => {
       const y3 = (Number(lvl.elevationFt) || 0) / fpc;
       const isAct = lvl.elevationFt === activeElev;
       const isGround = lvl.elevationFt === 0;
+      const hasFloor = isGround ? (lvl.hasFloor !== false) : !!lvl.hasFloor;
 
-      const planeGeom = new THREE.PlaneGeometry(unitsW, unitsH);
-      const planeMat = new THREE.MeshBasicMaterial({
-        map: isGround ? uiState.cachedTexture : null,
-        color: isGround ? (uiState.cachedTexture ? 0xffffff : 0x1e293b) : (isAct ? 0x0ea5e9 : 0x334155),
-        transparent: true,
-        opacity: isGround ? (isAct ? 0.92 : 0.55) : (isAct ? 0.24 : 0.1),
-        side: THREE.DoubleSide,
-        depthWrite: isGround
-      });
-      const plane = new THREE.Mesh(planeGeom, planeMat);
-      plane.rotation.x = -Math.PI / 2;
-      plane.position.set(unitsW / 2, y3, unitsH / 2);
-      plane.userData = { kind: 'level', elevationFt: lvl.elevationFt };
-      levelsGroup.add(plane);
+      if (!isGround && hasFloor) {
+        // Строим твёрдый пол этажа с вырезами для лестниц, которые выходят на этот ярус
+        const shape = new THREE.Shape();
+        shape.moveTo(0, 0);
+        shape.lineTo(unitsW, 0);
+        shape.lineTo(unitsW, -unitsH);
+        shape.lineTo(0, -unitsH);
+        shape.closePath();
+
+        const stairHoles = (window.state.blocks3d || []).filter((b) => {
+          if (b.type !== 'stairs') return false;
+          const bBase = Number(b.zFt) || 0;
+          const bTop = bBase + Math.max(5, Number(b.hFt) || 10);
+          return bBase < lvl.elevationFt && bTop >= lvl.elevationFt;
+        });
+
+        stairHoles.forEach((b) => {
+          const hw = Math.max(20, Number(b.wPx) || 100) / (2 * gs);
+          const hd = Math.max(20, Number(b.dPx) || 100) / (2 * gs);
+          const rot = Number(b.rotY) || 0;
+          const cos = Math.cos(rot);
+          const sin = Math.sin(rot);
+          const cx = b.x / gs;
+          const cz = b.y / gs;
+          const corners = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([lx, lz]) => ({
+            x: cx + lx * cos + lz * sin,
+            z: cz - lx * sin + lz * cos
+          }));
+          const hole = new THREE.Path();
+          hole.moveTo(corners[0].x, -corners[0].z);
+          hole.lineTo(corners[1].x, -corners[1].z);
+          hole.lineTo(corners[2].x, -corners[2].z);
+          hole.lineTo(corners[3].x, -corners[3].z);
+          hole.closePath();
+          shape.holes.push(hole);
+
+          const rimPts = corners.map((c) => new THREE.Vector3(c.x, y3 + 0.03, c.z));
+          levelsGroup.add(new THREE.LineLoop(
+            new THREE.BufferGeometry().setFromPoints(rimPts),
+            new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.9 })
+          ));
+        });
+
+        const floorGeom = new THREE.ShapeGeometry(shape);
+        const floorOpacity = isAct ? 0.78 : (lvl.elevationFt < activeElev ? 0.6 : 0.25);
+        const floorMat = new THREE.MeshStandardMaterial({
+          color: lvl.elevationFt > 0 ? 0x92400e : 0x4338ca,
+          roughness: 0.85,
+          transparent: true,
+          opacity: floorOpacity,
+          side: THREE.DoubleSide,
+          depthWrite: isAct
+        });
+        const floorMesh = new THREE.Mesh(floorGeom, floorMat);
+        floorMesh.rotation.x = -Math.PI / 2;
+        floorMesh.position.set(0, y3, 0);
+        floorMesh.userData = { kind: 'level', elevationFt: lvl.elevationFt };
+        levelsGroup.add(floorMesh);
+      } else {
+        const planeGeom = new THREE.PlaneGeometry(unitsW, unitsH);
+        const planeMat = new THREE.MeshBasicMaterial({
+          map: isGround ? uiState.cachedTexture : null,
+          color: isGround ? (uiState.cachedTexture ? 0xffffff : 0x1e293b) : (isAct ? 0x0ea5e9 : 0x334155),
+          transparent: true,
+          opacity: isGround ? (isAct ? 0.92 : 0.45) : (isAct ? 0.14 : 0.05),
+          side: THREE.DoubleSide,
+          depthWrite: isGround
+        });
+        const plane = new THREE.Mesh(planeGeom, planeMat);
+        plane.rotation.x = -Math.PI / 2;
+        plane.position.set(unitsW / 2, y3, unitsH / 2);
+        plane.userData = { kind: 'level', elevationFt: lvl.elevationFt };
+        levelsGroup.add(plane);
+      }
 
       // Рамка яруса
       const borderPts = [
@@ -414,9 +492,9 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
       ];
       const borderGeom = new THREE.BufferGeometry().setFromPoints(borderPts);
       const borderMat = new THREE.LineBasicMaterial({
-        color: isAct ? 0x38bdf8 : 0x64748b,
+        color: isAct ? 0x38bdf8 : (hasFloor ? 0xf59e0b : 0x64748b),
         transparent: true,
-        opacity: isAct ? 0.95 : 0.4
+        opacity: isAct ? 0.95 : 0.45
       });
       levelsGroup.add(new THREE.LineLoop(borderGeom, borderMat));
     });
@@ -699,7 +777,33 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
     const btnExpand = document.getElementById('btn-3d-expand');
     const btnEdit = document.getElementById('btn-3d-edit-toggle');
     const btnIsolate = document.getElementById('btn-3d-isolate');
+    const btnToggleFloor = document.getElementById('btn-3d-toggle-floor');
     const btnAddLvl = document.getElementById('btn-3d-add-level');
+
+    if (btnToggleFloor) {
+      btnToggleFloor.addEventListener('click', () => {
+        if (!isDm() || !window.state) return;
+        const activeElev = Number(window.state.activeElevationFt) || 0;
+        if (activeElev === 0) return;
+        const levels = window.state.levels || [{ id: 'lvl-0', name: 'Земля (0 ft)', elevationFt: 0, heightFt: 10, hasFloor: true }];
+        const idx = levels.findIndex((l) => l.elevationFt === activeElev);
+        if (idx !== -1) {
+          levels[idx] = { ...levels[idx], hasFloor: !levels[idx].hasFloor };
+        } else {
+          levels.push({
+            id: `lvl-${Date.now()}`,
+            name: `Ярус ${activeElev > 0 ? '+' : ''}${activeElev} ft`,
+            elevationFt: activeElev,
+            heightFt: 10,
+            hasFloor: true
+          });
+        }
+        window.state.levels = levels.sort((a, b) => a.elevationFt - b.elevationFt);
+        window.socket?.emit('levels_update', { roomId: getRoomId(), levels: window.state.levels });
+        if (typeof window.drawWalls === 'function') window.drawWalls();
+        syncScene();
+      });
+    }
 
     const toggleCollapse = (forceShow) => {
       uiState.collapsed = forceShow !== undefined ? !forceShow : !uiState.collapsed;
