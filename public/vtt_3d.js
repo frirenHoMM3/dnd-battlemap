@@ -607,8 +607,8 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
         transform.attach(tokMesh);
       }
 
-      // Если существо выше или ниже земли — рисуем вертикальную ось высоты и кольцо-проекцию
-      if (elevFt !== 0) {
+      // Вертикальная линия высоты и кольцо-проекция рисуются ТОЛЬКО для летящих существ (isFlying)
+      if (t.isFlying && elevFt !== 0) {
         const linePts = [new THREE.Vector3(cx, 0.03, cz), new THREE.Vector3(cx, y3 + 0.25, cz)];
         const lineGeom = new THREE.BufferGeometry().setFromPoints(linePts);
         const lineMat = new THREE.LineBasicMaterial({ color: elevFt > 0 ? 0x38bdf8 : 0xa855f7 });

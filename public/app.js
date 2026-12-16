@@ -1775,12 +1775,16 @@ function evaluate3dMovementAndStairs(prevCx, prevCy, nextCx, nextCy, token, prev
   return { blocked: false, nextElevationFt, fellNote };
 }
 
-function updateTokenElevationBadge(token) {
-  const el = document.querySelector(`[data-token-id="${token.id}"]`);
+function updateTokenElevationBadge(token, elOverride = null) {
+  const el = elOverride || document.querySelector(`[data-token-id="${token.id}"]`);
   if (!el) return;
   let badge = el.querySelector('.token-elev-badge');
-  const elevFt = Number(token.elevationFt) || 0;
-  if (elevFt === 0) {
+  const tokElev = Number(token.elevationFt) || 0;
+  const activeElev = Number(state.activeElevationFt) || 0;
+  const relElev = Math.round((tokElev - activeElev) * 10) / 10;
+  const isFly = !!token.isFlying;
+
+  if (relElev === 0 && !isFly) {
     if (badge) badge.remove();
     return;
   }
@@ -1788,9 +1792,15 @@ function updateTokenElevationBadge(token) {
     badge = document.createElement('span');
     el.appendChild(badge);
   }
-  badge.className = `token-elev-badge ${elevFt > 0 ? 'elev-up' : 'elev-down'}`;
-  badge.textContent = elevFt > 0 ? `🪽 +${elevFt} ft` : `🕳️ ${elevFt} ft`;
-  badge.title = `Высота токена: ${elevFt} ft`;
+  const signStr = relElev > 0 ? `+${relElev}` : `${relElev}`;
+  if (isFly) {
+    badge.className = 'token-elev-badge elev-flying';
+    badge.textContent = relElev !== 0 ? `🪽 ${signStr} ft` : '🪽';
+  } else {
+    badge.className = `token-elev-badge ${relElev > 0 ? 'elev-up' : 'elev-down'}`;
+    badge.textContent = `${signStr} ft`;
+  }
+  badge.title = `Относительно яруса: ${relElev !== 0 ? `${signStr} ft` : '0 ft'} (уровень: ${tokElev > 0 ? '+' : ''}${tokElev} ft)${isFly ? ' • Полёт' : ''}`;
 }
 
 // ---------------- Механика Укрытий (D&D 5e Cover Raycast) ----------------
@@ -2551,15 +2561,9 @@ function createTokenElement(token) {
     el.appendChild(hpBar);
   }
 
-  // Бейдж высоты (яруса), если отличается от 0 ft
+  // Бейдж относительной высоты (крылышки — только при полёте; иначе просто +/- ft относительно яруса)
   const elevFt = Number(token.elevationFt) || 0;
-  if (elevFt !== 0) {
-    const elevBadge = document.createElement('span');
-    elevBadge.className = `token-elev-badge ${elevFt > 0 ? 'elev-up' : 'elev-down'}`;
-    elevBadge.textContent = elevFt > 0 ? `🪽 +${elevFt} ft` : `🕳️ ${elevFt} ft`;
-    elevBadge.title = `Высота токена: ${elevFt} ft`;
-    el.appendChild(elevBadge);
-  }
+  updateTokenElevationBadge(token, el);
 
   // Подпись имени
   const label = document.createElement('span');

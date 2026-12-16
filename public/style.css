@@ -4941,3 +4941,9 @@ body.role-is-player .dm-only-tool {
   border-color: #f59e0b;
   color: #fde68a;
 }
+
+.token-elev-badge.elev-flying {
+  background: linear-gradient(135deg, #0284c7, #2563eb);
+  color: #ffffff;
+  border: 1px solid #fde047;
+}
